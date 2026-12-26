@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "fngitlink.main": {
+      "title": "FnGit Link 验证",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "",
+      "gatewayPrefix": "/app/fngitlink",
+      "gatewaySocket": "app.sock",
+      "url": "/app/fngitlink/",
+      "allUsers": false
+    }
+  }
+}

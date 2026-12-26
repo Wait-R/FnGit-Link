@@ -1,0 +1,12 @@
+appname=fngitlink
+version=0.1.0
+display_name="FnGit Link 验证"
+desc="独立 Git 测试仓库与配对 HTTP 服务转发。使用飞牛登录会话，仅用于验证。"
+platform=x86
+source=thirdparty
+maintainer="FnGit"
+distributor="FnGit"
+desktop_uidir=ui
+desktop_applaunchname=fngitlink.main
+ctl_stop=true
+os_min_version=1.1.3100

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FnGit Link · 电脑助手</title>
+<style>*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f3f6f7;color:#17272f;font:15px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}main{width:min(1060px,93%);margin:0 auto 32px}header{height:80px;display:flex;align-items:center;gap:12px}header strong{font-size:21px;letter-spacing:-.7px}.logo{color:white;background:#04765e;border-radius:12px;width:40px;height:40px;display:grid;place-items:center}svg{vertical-align:middle}.state{margin-left:auto;font-weight:600;background:#e4eaed;border-radius:22px;padding:5px 13px;font-size:13px;color:#556571}.state:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:currentColor}.state.ok{background:#d6f4e6;color:#006948}.hero{background:#113d3b;color:white;border-radius:22px;position:relative;overflow:hidden;padding:28px 32px;margin-bottom:20px}.hero p{color:#c2ded7;max-width:640px;margin:8px 0 0}.hero h1{font-size:27px;letter-spacing:-.6px;margin:0;line-height:1.45}.hero svg{position:absolute;right:24px;top:5px;width:235px;height:120px;opacity:.9}article{background:white;border:1px solid #dfe6e9;border-radius:18px;padding:26px;box-shadow:0 2px 3px #17272f04;min-width:0}h2{font-size:19px;margin:0 0 12px;font-weight:650;letter-spacing:-.4px}h2 span{color:#04765e;font:600 13px Consolas,monospace;margin-right:12px;background:#e4f5ed;padding:5px 7px;border-radius:6px;vertical-align:2px}p{margin:8px 0 16px;color:#526673}label{display:block;font-size:14px;font-weight:600;margin:17px 0 6px}input,button,.code{font:inherit;line-height:1.45;border-radius:10px;padding:11px 13px}input{width:100%;outline:none;min-width:0;border:1px solid #c4d1d7;color:#1b313b}input:focus,button:focus-visible{outline:3px solid #9bdfcd;outline-offset:2px}button{border:1px solid transparent;cursor:pointer;background:#04765e;color:white;font-weight:600;white-space:nowrap}button:hover{background:#035f4d}button:disabled{opacity:.52;cursor:default}.sub{background:white;color:#17584d;border-color:#c5d9d3}.sub:hover{background:#ecf7f3}.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.line input{flex:1;min-width:160px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:20px 0}.small,small{font-size:13px;color:#61737f}small{display:block;margin-top:9px}.code{font:14px/1.65 Consolas,monospace;background:#f1f5f6;border:1px solid #e2e8eb;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 15px;color:#144a42;user-select:all}.switch{display:flex;padding:4px;gap:5px;background:#f1f4f5;border-radius:12px}.switch button{flex:1;white-space:normal;color:#47616c;background:transparent;padding:8px 4px}.switch .sel{color:#006149;background:white;box-shadow:0 1px 4px #24414f24}.wide{width:100%;margin-top:18px}hr{height:1px;border:none;background:#e6ecee;margin:21px 0}.bad{color:#973a1d;background:#fff2e8;padding:12px 16px;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}.active{color:#007456}footer{color:#6b7c86;font-size:13px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}[hidden]{display:none!important}a{color:#04765e}@media(max-width:970px){.hero svg{display:none}}@media(max-width:740px){.cols{grid-template-columns:1fr}.hero,article{padding:20px}.hero h1{font-size:23px}header{height:70px}header strong{font-size:19px}body{font-size:14px}}</style>
+<main><header><div class="logo"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="7" cy="5" r="2.8"/><circle cx="7" cy="21" r="2.8"/><circle cx="19" cy="7" r="2.8"/><path d="M7 8v10m12-8c0 7-11 3-12 8"/></svg></div><strong>FnGit Link</strong><div class="state" id="state" role="status">等待连接</div></header>
+<section class="hero"><h1>把远程服务接到本机</h1><p>用飞牛连接两台电脑，在本机调用另一台电脑的模型或 HTTP 接口。</p><svg viewBox="0 0 240 120" fill="none" stroke="#45a489" stroke-width="2"><path d="M4 90h44c26 0 18-58 50-58h40c30 0 15 58 52 58h35M4 52h40c31 0 23 31 54 31h41c26 0 22-48 55-48h40" stroke-dasharray="4 5"/><path d="M17 69h194" stroke="#96e2c9"/><g fill="#134d46" stroke="#8be4bf"><circle cx="25" cy="69" r="11"/><circle cx="211" cy="69" r="11"/><rect x="91" y="43" width="54" height="52" rx="14"/></g><g stroke="#d5ffe5" stroke-width="3" stroke-linecap="round"><path d="M106 61h24m-24 8h24m-24 8h12"/></g></svg></section>
+<article><h2><span>01</span>连接飞牛</h2>
+<p>先用浏览器登录飞牛，打开「FnGit Link 验证」，复制其中的应用地址。两台电脑使用同一个 NAS 本地账号。</p>
+<div class="line"><input id="url" aria-label="应用地址" placeholder="https://设备域名/app/fngitlink/" autocomplete="off"><button id="connect">连接飞牛 ↗</button><button id="disconnect" class="sub" hidden>断开</button></div>
+<small id="help">外网请填连接后的 HTTPS 应用地址。连接过程中保留新打开的飞牛标签页。</small>
+<div id="err" role="alert" hidden class="bad"></div></article>
+<div class="cols">
+<article><h2><span>02</span>HTTP 端口映射</h2>
+<div id="setup"><div class="switch"><button id="publish" class="sel">这台电脑提供服务</button><button id="use">这台电脑调用服务</button></div>
+<div id="tokenBox" hidden><label for="key">配对密钥</label><input id="key" type="password" autocomplete="off" placeholder="粘贴另一台电脑生成的密钥"></div>
+<label id="portLabel" for="port">本机正在运行的 HTTP 服务端口</label>
+<input id="port" type="number" value="1234" min="1" max="65535">
+<small id="tip">例如 LM Studio 的 1234。只选择你信任的本机服务，配对方可以调用该端口的全部 HTTP 接口。</small>
+<button class="wide" id="start" disabled>开启共享并生成密钥</button></div>
+<div id="running" hidden><strong class="active" id="runningTitle"></strong>
+<p id="detail"></p><div class="code" id="link"></div>
+<div class="line"><button id="copyLink">复制</button><button class="sub" id="stop">停止映射</button></div><small id="count"></small></div>
+</article>
+<article><h2><span>03</span>Git 验证仓库</h2>
+<p>每个 NAS 账号独立使用 <b>probe.git</b>。首次克隆使用下方命令，之后在项目目录中正常拉取、推送。</p>
+<div class="code" id="git">连接飞牛后生成克隆命令</div>
+<button class="sub" id="copyGit" disabled>复制克隆命令</button>
+<small>仅在新克隆的仓库内配置地址转发。使用 VS Code 时打开克隆后的文件夹。不会改动全局 Git 配置。</small>
+</article></div>
+<footer><span>FnGit Link · 验证版 0.1</span><span id="where"></span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let mode='publish', busy=false, last=null;
+$('where').textContent='本机管理地址  '+location.host;
+$('url').value=localStorage.getItem('fnlink-origin')||'';
+async function api(action,data={}){
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-FnGit-UI':'1'},body:JSON.stringify({action,...data})});
+ if(!r.ok)throw Error(await r.text());return r.json()
+}
+function error(msg){$('err').hidden=!msg;$('err').textContent=msg}
+function render(s){
+ const active=!!s.Mode;
+ $('state').textContent=s.Online?'已连接飞牛':s.Origin?'等待飞牛页面':'未连接';
+ $('state').className=s.Online?'state ok':'state';
+ $('connect').hidden=s.Online;$('disconnect').hidden=!s.Origin;$('url').disabled=s.Online;
+ if(s.Origin){$('url').value=s.Origin+'/app/fngitlink/';localStorage.setItem('fnlink-origin',$('url').value)}
+ $('help').textContent=s.Online?'已连接。请保留飞牛连接页和助手进程。关闭连接会停止映射。':s.Origin?'请在新标签页完成飞牛登录并允许访问本机。若跳转后未连接，请从飞牛应用重新复制地址并连接。':'外网请使用连接后的 HTTPS 应用地址。请保留新打开的飞牛标签页。';
+ $('setup').hidden=active;$('running').hidden=!active;$('start').disabled=!s.Online;
+ if(last?.Online&&!s.Online&&s.Origin)error('连接中断，端口已停止。恢复连接后请重新开启共享和配对。');
+ if(active){
+ const share=s.Mode==='publish';
+ $('runningTitle').textContent=share?'正在共享本机端口 '+s.Port:'已映射到本机端口 '+s.Port;
+ $('link').textContent=share?s.Key:'http://127.0.0.1:'+s.Port;
+ $('detail').textContent=share?'将下方密钥安全地交给另一台电脑，选择「这台电脑调用服务」。停止后密钥失效。':'在本地软件中填入下方地址。兼容 OpenAI 的模型服务通常需要在结尾加 /v1。';
+ $('copyLink').textContent=share?'复制配对密钥':'复制本机地址';$('count').textContent='本次 HTTP 请求  '+s.Requests+' 次';
+ }
+ $('copyGit').disabled=!s.Online;
+ const git=s.Origin+'/app/fngitlink/git/probe.git';
+ $('git').textContent=s.Online?'git clone -c "url.'+location.origin+'/git/probe.git.insteadOf='+git+'" "'+git+'" fngit-probe':'连接飞牛后生成克隆命令';
+ last=s;
+}
+function choose(role){
+ mode=role;const share=mode==='publish';$('publish').className=share?'sel':'';$('use').className=share?'':'sel';
+ $('tokenBox').hidden=share;$('portLabel').textContent=share?'本机正在运行的 HTTP 服务端口':'要在本机使用的空闲端口';
+ $('port').value=share?1234:18080;
+ $('tip').textContent=share?'例如 LM Studio 的 1234。配对方可以调用该端口的全部 HTTP 接口。':'仅监听 127.0.0.1，供本机 API 客户端使用。端口可与服务端不同。';
+ $('start').textContent=share?'开启共享并生成密钥':'建立本机映射'
+}
+async function act(action,data={}){
+ if(busy)return;busy=true;error('');let popup=null;
+ try{
+  if(action==='connect') {popup=window.open('about:blank','_blank');if(!popup)throw Error('请允许打开飞牛连接页');popup.opener=null}
+  const s=await api(action,data);render(s);
+  if(s.Redirect&&popup)popup.location.replace(s.Redirect);
+  if(action==='use')$('key').value='';
+ }catch(e){if(popup)popup.close();error(e.message)}finally{busy=false}
+}
+$('publish').onclick=()=>choose('publish');$('use').onclick=()=>choose('use');
+$('connect').onclick=()=>act('connect',{url:$('url').value});
+$('disconnect').onclick=()=>act('disconnect');$('stop').onclick=()=>act('stop');
+$('start').onclick=()=>act(mode,{port:Number($('port').value),key:$('key').value});
+async function copy(id,button){try{await navigator.clipboard.writeText($(id).textContent);const prev=$(button).textContent;$(button).textContent='已复制';setTimeout(()=>$(button).textContent=prev,1000)}catch{error('请选中内容手动复制')}}
+$('copyLink').onclick=()=>copy('link','copyLink');$('copyGit').onclick=()=>copy('git','copyGit');
+async function poll(){if(!busy)try{const s=await api('status');if(!busy)render(s)}catch{error('电脑助手已退出，请重新启动。');$('state').textContent='助手离线';$('state').className='state';$('start').disabled=true;$('running').hidden=true}setTimeout(poll,2500)}
+poll()
+</script></html>
