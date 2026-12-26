@@ -1,0 +1,17 @@
+.tools/
+build/
+dist/
+*.log
+*.pid
+*.sock
+*.test
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.fpk
+*.exe
+*.zip
