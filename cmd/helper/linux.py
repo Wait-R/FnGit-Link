@@ -292,12 +292,25 @@ def save_release(params,entry,dest,stop,report):
                         last=total
             if stop.is_set():
                 raise ValueError("已停止下载，可重选同一附件继续")
-            if total!=size or digest.hexdigest()!=entry["SHA256"]:
-                raise ValueError("文件大小或 SHA-256 不一致，已中止保存")
+            if total!=size:
+                raise ConnectionError("附件传输中断，可重新下载以继续")
+            if digest.hexdigest()!=entry["SHA256"]:
+                raise ValueError("SHA-256 不一致，已中止保存")
             os.link(tmp.name,dest)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
     asset_request(dict(params,action="release-file",File=entry["Name"],Digest=entry["SHA256"]),receive)
+
+def retry_download(attempt,stop,notify):
+    for retry in range(3):
+        try:
+            return attempt()
+        except (ConnectionError,TimeoutError,http.client.IncompleteRead) as exc:
+            if retry==2 or stop.is_set():
+                raise
+            notify(retry+1)
+            if stop.wait(retry+1):
+                raise ValueError("已中断，可稍后续传") from exc
 
 def pick_release():
     from tkinter import filedialog
@@ -386,21 +399,13 @@ def pick_release():
         def work():
             try:
                 import time
-                begin = time.monotonic()
-                def progress_report(n):
-                    rate=n/max(0.1,time.monotonic()-begin)
-                    events.put(("progress",(100*n/max(1,item["Size"]),rate/1048576,(item["Size"]-n)/max(1,rate))))
-                for retry in range(3):
-                    try:
-                        begin = time.monotonic()
-                        save_release(dict(params,Tag=row["Tag"]),item,dest,stop,progress_report)
-                        break
-                    except (ConnectionError,TimeoutError,http.client.IncompleteRead) as exc:
-                        if retry==2 or stop.is_set():
-                            raise
-                        events.put(("retry",retry+1))
-                        if stop.wait(retry+1):
-                            raise ValueError("已中断，可稍后续传") from exc
+                def attempt():
+                    begin = time.monotonic()
+                    def progress_report(n):
+                        rate=n/max(0.1,time.monotonic()-begin)
+                        events.put(("progress",(100*n/max(1,item["Size"]),rate/1048576,(item["Size"]-n)/max(1,rate))))
+                    save_release(dict(params,Tag=row["Tag"]),item,dest,stop,progress_report)
+                retry_download(attempt,stop,lambda n: events.put(("retry",n)))
                 events.put(("saved","SHA-256 校验通过，已保存到 "+dest))
             except Exception as ex:
                 events.put(("error",str(ex)))

@@ -88,6 +88,9 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 
 - `go test ./internal/client -run '^TestReleaseCache$' -count=1 -v` 检查过期、四项上限、越界、损坏和同名替换。旧缓存无需转换。收到 416 时仅在原连接上保留原摘要重试一次，412 和 404 的缓存处理不同。拼接时最后一个字节要等完整摘要匹配才发送，桌面端仍需自行校验。
 
+- `go test -race ./internal/client -run '^TestRelease(WeakNetwork|Disconnect)$' -count=3 -v` 在模拟浏览器中继内延迟下行帧并两次切断 WebSocket，再对同一助手重复配对。并发断开时，缓存目录须与连接一起在读锁内取得，不能在解锁后重新取转发配置。
+- `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。此项独立运行，无需 Tk 窗口。
+
 ## 2. 从哪里改
 
 | 需求 | 代码和测试入口 |

@@ -67,6 +67,13 @@ func pairWithStorage(t *testing.T, srv *httptest.Server, uid, storage string) (*
 func pairAt(t *testing.T, origin, uid, storage, addr string) (*Client, string) {
 	t.Helper()
 	c, base := localAt(t, addr, storage)
+	connectTestPeer(t, c, base, origin, uid, nil)
+	return c, base
+}
+
+// 重连沿用同一助手实例。可在模拟浏览器的下行方向限速或断开，生产代码不需要测试开关。
+func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstream func(int) bool) {
+	t.Helper()
 	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", origin, link.Base)
 	req, e := http.NewRequest("POST", base+"/api", strings.NewReader(payload))
 	must(t, e)
@@ -117,6 +124,9 @@ func pairAt(t *testing.T, origin, uid, storage, addr string) (*Client, string) {
 			if err != nil {
 				return
 			}
+			if src == a && downstream != nil && !downstream(len(data)) {
+				return
+			}
 			if dst.Write(ctx, kind, data) != nil {
 				return
 			}
@@ -126,12 +136,11 @@ func pairAt(t *testing.T, origin, uid, storage, addr string) (*Client, string) {
 	go relay(b, a)
 	for range 300 {
 		if c.status().Online {
-			return c, base
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("pair failed")
-	return nil, ""
 }
 func TestService(t *testing.T) {
 	srv := nas(t)

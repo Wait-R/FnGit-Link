@@ -71,11 +71,15 @@ func openPart(path string) (*os.File, int64) {
 // to URL query values. A download cannot select an arbitrary HTTP endpoint.
 func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action, origin, owner, name, tag, file, digest string) {
 	c.mu.RLock()
-	peer, device := c.peer, c.origin
+	peer, device, storage := c.peer, c.origin, c.fwd.storage
 	c.mu.RUnlock()
 	fail := func(n int, msg string) { http.Error(w, msg, n) }
-	if peer == nil || peer.IsClosed() || device == "" || origin != device {
+	if device == "" || origin != device {
 		fail(409, "飞牛连接已变化，请重新选择仓库")
+		return
+	}
+	if peer == nil || peer.IsClosed() {
+		fail(503, "飞牛连接暂时中断，请稍后重试")
 		return
 	}
 	if !releaseOwner.MatchString(owner) || !link.ValidName(name) {
@@ -103,13 +107,13 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	var part *os.File
 	var offset int64
 	var clear bool
-	if download && c.fwd.storage != "" {
+	if download && storage != "" {
 		if !c.downloadMu.TryLock() {
 			fail(409, "请等待当前附件传输完成")
 			return
 		}
 		defer c.downloadMu.Unlock()
-		path := releasePart(c.fwd.storage, device, owner, name, tag, file, digest)
+		path := releasePart(storage, device, owner, name, tag, file, digest)
 		part, offset = openPart(path)
 		if part != nil {
 			defer func() {
@@ -166,12 +170,12 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 			fail(502, "附件列表无效")
 			return
 		}
-		if c.fwd.storage != "" {
+		if storage != "" {
 			for _, release := range list.Releases {
 				for i := range release.Files {
 					f := &release.Files[i]
 					f.Saved = 0
-					path := releasePart(c.fwd.storage, device, owner, name, release.Tag, f.Name, f.SHA256)
+					path := releasePart(storage, device, owner, name, release.Tag, f.Name, f.SHA256)
 					if st, e := os.Lstat(path); e == nil && usablePart(st) && st.Size() < f.Size {
 						f.Saved = st.Size()
 					}
