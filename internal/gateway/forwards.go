@@ -73,7 +73,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			http.Error(w, "FnGit Link: service offline", 503)
 			return
 		}
-		link.Proxy(w, r, peer.Transport, "link", "/f/"+id+rest, id)
+		link.Proxy(g.pace.Forward(w, r), r, peer.Transport, "link", "/f/"+id+rest, id)
 		return
 	}
 	id := r.Header.Get(link.ShareHeader)

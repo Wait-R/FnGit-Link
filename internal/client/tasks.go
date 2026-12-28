@@ -102,16 +102,18 @@ func (t downloadTask) valid() bool {
 		filepath.IsAbs(t.Path) && filepath.Clean(t.Path) == t.Path && filepath.Base(t.Path) == t.File
 }
 
-func (q *downloadQueue) save() error {
-	if err := os.MkdirAll(filepath.Dir(q.path), 0700); err != nil {
+func (q *downloadQueue) save() error { return saveLocal(q.path, q) }
+
+func saveLocal(path string, value any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(q.path), ".tasks-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".settings-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(q)
+	err = json.NewEncoder(f).Encode(value)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -121,7 +123,7 @@ func (q *downloadQueue) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), q.path)
+	return os.Rename(f.Name(), path)
 }
 
 func (q *downloadQueue) change(action string, in taskRequest) error {

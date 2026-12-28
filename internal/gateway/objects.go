@@ -158,7 +158,7 @@ func (g *Gateway) assetBody(w http.ResponseWriter, r *http.Request, uid string, 
 			problem(w, http.StatusPreconditionFailed, "此附件已被替换，请返回发布页获取新链接")
 			return
 		}
-		sendBlob(w, r, blobName(dir, "assets", found.SHA256), file, found.SHA256)
+		sendBlob(g.pace.Bulk(w, r), r, blobName(dir, "assets", found.SHA256), file, found.SHA256)
 		return
 	}
 	remove := q.Get("remove") == "1"

@@ -119,7 +119,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 		q.Set("file", file)
 		q.Set("digest", digest)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Hour)
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, "GET", "http://link/"+action+"?"+q.Encode(), nil)
 	if e != nil {
@@ -238,8 +238,10 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(res.ContentLength+offset, 10))
 	w.Header().Set("ETag", "\""+digest+"\"")
+	// 只对网络响应限速，不重复限制断点前的本地缓存。
+	body := c.pace.Reader(ctx, res.Body)
 	if part == nil {
-		_, _ = io.Copy(w, res.Body)
+		_, _ = io.Copy(w, body)
 		return
 	}
 	w.Header().Set("X-FnGit-Resumed", strconv.FormatInt(offset, 10))
@@ -250,11 +252,11 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 		if _, err := io.CopyN(io.MultiWriter(w, sum), part, offset); err != nil {
 			return
 		}
-		if _, err := io.CopyN(io.MultiWriter(w, part, sum), res.Body, res.ContentLength-1); err != nil {
+		if _, err := io.CopyN(io.MultiWriter(w, part, sum), body, res.ContentLength-1); err != nil {
 			return
 		}
 		var last [1]byte
-		if _, err := io.ReadFull(res.Body, last[:]); err != nil {
+		if _, err := io.ReadFull(body, last[:]); err != nil {
 			return
 		}
 		sum.Write(last[:])
@@ -266,7 +268,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 		clear = err == nil
 		return
 	}
-	n, err := io.Copy(io.MultiWriter(w, part), res.Body)
+	n, err := io.Copy(io.MultiWriter(w, part), body)
 	offset += n
 	if err == nil && n == res.ContentLength {
 		clear = true

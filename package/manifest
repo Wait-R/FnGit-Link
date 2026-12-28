@@ -1,5 +1,5 @@
 appname=fngitlink
-version=0.4.3-1
+version=0.4.4
 disable_authorization_path=false
 display_name="FnGit Link"
 desc="飞牛私有 Git 仓库，支持跨账号协作、Issue、Pull Request、发布附件、Git LFS 和可选的 GitHub 双向同步。可从网页下载桌面助手进行 Git 推拉和跨设备 HTTP 转发。"

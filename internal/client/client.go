@@ -29,6 +29,7 @@ var validKey = regexp.MustCompile("^[A-Z2-7]{26}$")
 var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
+	Rate       int
 	Generation uint64
 	Offer      string
 	Forwards   []Forward
@@ -42,6 +43,7 @@ type Status struct {
 	Requests   int64
 }
 type Client struct {
+	pace        link.Pacer
 	offer       string
 	waitUntil   time.Time
 	fwd         forwarding
@@ -75,7 +77,7 @@ func New(addr string) *Client { return &Client{addr: addr} }
 func (c *Client) status() Status {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	st := Status{Generation: c.generation, Offer: c.offer, Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
+	st := Status{Rate: c.pace.Rate(), Generation: c.generation, Offer: c.offer, Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
 	if c.mode == "publish" {
 		st.Key = c.key
 	}
@@ -148,7 +150,8 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.ProtoMajor == 1 {
 			_ = http.NewResponseController(w).EnableFullDuplex()
 		}
-		if _, _, _, ok := link.GitPath(path); !ok {
+		_, _, route, ok := link.GitPath(path)
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -161,7 +164,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Header.Set("X-FnGit-Loopback", c.addr)
 		r.Header.Del("Authorization")
-		link.Proxy(w, r, s.Transport, "link", path, "")
+		link.Proxy(c.pace.Git(w, r, route), r, s.Transport, "link", path, "")
 	case path == "/api":
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+c.addr || r.Header.Get("X-FnGit-UI") != "1" {
 			http.Error(w, "local console only", 403)
@@ -170,6 +173,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			taskRequest
 			Action, URL, Key, Target string
+			Rate                     *int
 			Enabled, Models          bool
 			Port                     int
 		}
@@ -203,6 +207,14 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var err error
 		switch in.Action {
 		case "status":
+		case "bandwidth":
+			if !c.desktop || in.Rate == nil || !link.ValidRate(*in.Rate) {
+				err = errors.New("请在桌面端输入 0 或 16 至 1048576 之间的整数")
+			} else if c.saveRate(*in.Rate) != nil {
+				err = errors.New("无法保存本机限速设置")
+			} else {
+				c.pace.Set(*in.Rate)
+			}
 		case "validate":
 			value, e := originOf(in.URL)
 			if e != nil {
@@ -306,7 +318,7 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 	}
 	traffic := &meter{ReadWriteCloser: websocket.NetConn(context.Background(), ws, websocket.MessageBinary)}
 	ws.SetReadLimit(4 << 20)
-	s, err := link.ConnectStream(traffic, true)
+	s, err := link.ConnectDesktop(traffic, c.pace.Rate())
 	if err != nil {
 		return
 	}

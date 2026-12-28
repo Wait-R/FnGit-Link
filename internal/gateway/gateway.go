@@ -27,6 +27,7 @@ var uidPattern = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
+	pace       link.Pacer
 	location   *Location
 	syncSlots  chan struct{}
 	syncRuns   map[string]context.CancelFunc
@@ -51,7 +52,9 @@ func New(root string) *Gateway {
 
 // NewEmbedded selects the self-contained fallback for systems without Git.
 func NewEmbedded(root string) *Gateway {
-	return &Gateway{root: root, syncSlots: make(chan struct{}, 2), forwards: make(map[string]registration), rooms: make(map[string]*link.Socket), sessions: make(map[string]*channel)}
+	g := &Gateway{root: root, syncSlots: make(chan struct{}, 2), forwards: make(map[string]registration), rooms: make(map[string]*link.Socket), sessions: make(map[string]*channel)}
+	g.loadBandwidth()
+	return g
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +100,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.repo(w, r, uid, path)
 	case path == "/v1/helpers" || strings.HasPrefix(path, "/v1/helpers/"):
 		g.serveHelpers(w, r, path)
+	case path == "/v1/bandwidth":
+		g.bandwidth(w, r)
 	case path == "/v1/location":
 		g.locationAPI(w, r)
 	case path == "/v1/storage":
@@ -210,7 +215,7 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 			http.NotFound(w, r)
 			return
 		}
-		link.Proxy(w, r, peer.Transport, "link", strings.TrimPrefix(r.URL.Path, "/use"), key)
+		link.Proxy(g.pace.Forward(w, r), r, peer.Transport, "link", strings.TrimPrefix(r.URL.Path, "/use"), key)
 	}))
 }
 
@@ -224,6 +229,7 @@ func (g *Gateway) repo(w http.ResponseWriter, r *http.Request, uid, path string)
 		http.NotFound(w, r)
 		return
 	}
+	w = g.pace.Git(w, r, route)
 	if strings.HasPrefix(route, "/info/lfs/") {
 		g.lfs(w, r, uid, owner, name, route)
 		return

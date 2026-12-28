@@ -72,7 +72,7 @@ namespace FnGit {
   public bool Online,Ready;
   public string Warning;
   public Forward[] Forwards;
-  public int Port;
+  public int Port,Rate;
   public long Requests,Generation;
   public Repo[] repositories;
  }
@@ -171,6 +171,8 @@ namespace FnGit {
     B("CopyReport").IsEnabled=false;
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)ShowTasks(new Reply());
    }
+   if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
+   Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+"  ·  本端口生效。全站限速请在飞牛端设置。";
    state=s;
    Label("Status").Text=s.Online?"●   已连接  ·  "+new Uri(s.Origin).Authority:session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
@@ -264,6 +266,14 @@ namespace FnGit {
    StartupOptions(false);
    Find<CheckBox>("AutoStart").Click+=(s,e)=>StartupOptions(true);
    Find<ComboBox>("StartMode").SelectionChanged+=(s,e)=>StartupOptions(true);
+   B("Narrow").Click+=(s,e)=>Box("Rate").Text="160";
+   B("Unlimited").Click+=(s,e)=>Box("Rate").Text="0";
+   On("SaveRate",async()=>{
+    int rate;
+    if(!int.TryParse(Box("Rate").Text,out rate)||rate!=0&&(rate<16||rate>1048576))throw new Exception("请输入 0 或 16 至 1048576 之间的整数");
+    Render(await Api(new{action="bandwidth",Rate=rate}));
+    Label("Message").Text="本机大文件下载限速已更新。";
+   });
    WireForwards();
    B("GitNav").Click+=async(s,e)=>{Select("Git");if(state.Online)await Guard(Catalog);};
    On("Refresh",Catalog);
@@ -324,6 +334,8 @@ namespace FnGit {
       var st=await Api(new {action="status"});
       if(st.Online)throw new Exception("expected offline");
       if((await Api(new{action="validate",url="http://127.0.0.1:11021/app/fngitlink/"})).Origin!="http://127.0.0.1:11021")throw new Exception("validate failed");
+      Render(await Api(new{action="bandwidth",Rate=160}));
+      if(state.Rate!=160||Box("Rate").Text!="160")throw new Exception("下载限速设置未生效");
       await EnvironmentForDevice();
       await ReadTasks();
       await Diagnose("");

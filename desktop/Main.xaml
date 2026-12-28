@@ -32,7 +32,7 @@
    </StackPanel>
    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,16,24">
     <TextBlock Foreground="#566982" FontSize="12" x:Name="Listen"/>
-    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.3-1</TextBlock>
+    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.4</TextBlock>
    </StackPanel>
   </DockPanel>
   <Grid Grid.Column="1" Margin="30,24,30,18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -117,6 +117,18 @@
      </StackPanel></Border>
     </StackPanel>
     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+     <Border Style="{StaticResource card}"><StackPanel>
+      <TextBlock Style="{StaticResource title}" Text="大文件下载限速"/>
+      <TextBlock Style="{StaticResource tip}" Text="本机所有任务共享上限。Git 查询和模型流优先，交互期间大文件暂降至 75%。"/>
+      <WrapPanel Margin="0,8,0,0">
+       <TextBox x:Name="Rate" Width="90" MaxLength="7" AutomationProperties.Name="大文件下载上限"/>
+       <TextBlock VerticalAlignment="Center" Margin="7,0,18,0" Text="KiB/s"/>
+       <Button x:Name="Narrow" Content="2 Mbps 上行" ToolTip="填入 160 KiB/s" Margin="0,0,8,0"/>
+       <Button x:Name="Unlimited" Content="不限速" Margin="0,0,8,0"/>
+       <Button x:Name="SaveRate" Content="应用" Style="{StaticResource action}"/>
+      </WrapPanel>
+      <TextBlock x:Name="RateHint" Style="{StaticResource tip}" Margin="0,10,0,0"/>
+     </StackPanel></Border>
      <Border Style="{StaticResource card}"><StackPanel>
       <TextBlock Style="{StaticResource title}" Text="启动与后台运行"/>
       <TextBlock Style="{StaticResource tip}" Text="登录当前 Windows 用户时启动 Fn统一网关。设置只对本机生效。"/>

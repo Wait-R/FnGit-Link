@@ -15,7 +15,7 @@ address = sys.argv[1]
 token = sys.stdin.readline().strip()
 local = "http://" + address
 root = tk.Tk()
-root.title("Fn统一网关   ·   0.4.3-1")
+root.title("Fn统一网关   ·   0.4.4")
 root.minsize(740, 565)
 root.geometry("834x635")
 style = ttk.Style()
@@ -203,6 +203,21 @@ modes = ttk.Combobox(settings,textvariable=startup_mode,values=("显示主界面
 modes.pack(anchor="w",pady=8)
 modes.bind("<<ComboboxSelected>>",save_launch)
 ttk.Label(settings,textvariable=startup_hint,wraplength=590).pack(anchor="w",pady=12)
+rate=tk.StringVar(value="0")
+rate_hint=tk.StringVar()
+def save_rate():
+    if not rate.get().isascii() or not rate.get().isdigit() or len(rate.get())>7:
+        message.set("请输入 0 或 16 至 1048576 之间的整数")
+        return
+    task_action("bandwidth", Rate=int(rate.get()))
+ttk.Label(settings,text="大文件下载限速",style="Title.TLabel").pack(anchor="w")
+limits=line(settings)
+ttk.Entry(limits,textvariable=rate,width=9).pack(side="left")
+ttk.Label(limits,text="KiB/s").pack(side="left",padx=8)
+button(limits,"2 Mbps 上行",lambda:rate.set("160"))
+button(limits,"不限速",lambda:rate.set("0"))
+button(limits,"应用",save_rate,True)
+ttk.Label(settings,textvariable=rate_hint).pack(anchor="w")
 explain(settings, "程序路径  "+app_file)
 read_launch()
 formats = {}
@@ -724,6 +739,10 @@ def handle(action, data, error):
         return
     online = current.get("Online")
     changed = data["Online"]!=online or data.get("Generation")!=current.get("Generation")
+    if data.get("Rate")!=current.get("Rate") or action=="bandwidth":
+        speed=data.get("Rate",0)
+        rate.set(str(speed))
+        rate_hint.set(("当前上限 %d KiB/s"%speed if speed else "当前不限速")+"  ·  本端口生效，Git 查询和模型流优先")
     current.update(data)
     if changed:
         report.set("连接状态已变化，请重新检查。")

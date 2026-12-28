@@ -50,7 +50,23 @@ type forwarding struct {
 	warning               string
 }
 
-func (c *Client) SetStorage(path string) { c.fwd.storage = path }
+func (c *Client) SetStorage(path string) {
+	c.fwd.storage = path
+	if path != "" {
+		data, err := os.ReadFile(filepath.Join(path, "rate.json"))
+		var rate int
+		if err == nil && json.Unmarshal(data, &rate) == nil && link.ValidRate(rate) {
+			c.pace.Set(rate)
+		}
+	}
+}
+
+func (c *Client) saveRate(rate int) error {
+	if c.fwd.storage == "" {
+		return os.ErrInvalid
+	}
+	return saveLocal(filepath.Join(c.fwd.storage, "rate.json"), rate)
+}
 
 var inputPort = regexp.MustCompile("(?i)^(?:http://)?(?:127[.]0[.]0[.]1:|localhost:)([0-9]{1,5})(?:/v1)?/?$|^([0-9]{1,5})$")
 var userID = regexp.MustCompile("^[1-9][0-9]{0,9}$")
@@ -355,7 +371,7 @@ func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	link.Proxy(w, r, s.Transport, "link", r.URL.Path, "")
+	link.Proxy(c.pace.Forward(w, r), r, s.Transport, "link", r.URL.Path, "")
 }
 func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	id, _ := link.ForwardPath(r.URL.Path)

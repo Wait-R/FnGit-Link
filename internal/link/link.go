@@ -33,6 +33,14 @@ func Connect(c *websocket.Conn, client bool) (*Socket, error) {
 
 // ConnectStream runs the same Git and HTTP multiplexer on either verified transport.
 func ConnectStream(wrap io.ReadWriteCloser, client bool) (*Socket, error) {
+	return connectStream(wrap, client, false)
+}
+
+// 低速桌面连接减少接收预读，避免旧版飞牛在限速生效前一次填满 2 MiB 窗口。
+func ConnectDesktop(wrap io.ReadWriteCloser, rate int) (*Socket, error) {
+	return connectStream(wrap, true, rate > 0 && rate <= 512)
+}
+func connectStream(wrap io.ReadWriteCloser, client, narrow bool) (*Socket, error) {
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
 	cfg.KeepAliveInterval = 18 * time.Second
@@ -40,6 +48,9 @@ func ConnectStream(wrap io.ReadWriteCloser, client bool) (*Socket, error) {
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 15 * time.Second
 	cfg.MaxStreamWindowSize = 2 << 20
+	if narrow {
+		cfg.MaxStreamWindowSize = 256 << 10
+	}
 	open := yamux.Server
 	if client {
 		open = yamux.Client

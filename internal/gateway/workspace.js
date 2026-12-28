@@ -55,11 +55,11 @@ $('workspace').innerHTML=`<header class="mast"><div class="top">
  <span class="divider"></span>
  <button data-do="create" title="新建仓库" class="icon new" aria-label="新建仓库">${ico('add',19)}</button>
  <button data-do="connect" title="下载或连接桌面助手" class="icon" aria-label="下载或连接桌面助手">${ico('screen',18)}</button>
- <button hidden id="dataLocation" data-do="location" class="icon" title="数据存储" aria-label="数据存储">${ico('server',17)}</button>
+ <button hidden id="dataLocation" data-do="location" class="icon" title="带宽与数据存储" aria-label="带宽与数据存储">${ico('server',17)}</button>
  <label class="appearance" title="切换主题"><span id="theme-icon"></span><select aria-label="主题" id="theme-select">${Object.entries(themes).map(([k,v])=>`<option value="${k}">${v[1]}</option>`).join('')}</select>${ico('down',13)}</label>
  <span id="identity"></span></div><div id="navbar"></div></header>
  <div id="page" aria-live="polite"></div>
- <footer>${ico('branch',16)} FnGit Link 0.4.3-1 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
+ <footer>${ico('branch',16)} FnGit Link 0.4.4 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
  <dialog id="modal"></dialog><div id="notice" role="status" hidden></div>`;
 applyTheme()
 $('theme-select').onchange=e=>{theme=e.target.value;try{localStorage.setItem(themeKey,theme)}catch{}applyTheme()}
@@ -111,7 +111,7 @@ async function dataSettings(){
   if(!admin)throw Error('只有飞牛管理员可以修改存储位置')
   const pending=!!s.Pending
   const path=(label,value)=>`<p><b>${label}</b></p><code class="dataPath">${h(value)}</code>`
-  open('数据存储',`<p>此设置影响全站的仓库、协作记录、Release 附件、LFS 和同步配置。</p>
+  open('带宽与数据存储',`<div class="bar"><h3>大文件上行限速</h3><div class="grow"></div>${btn('bandwidth','设置带宽','small')}</div><p>全站共享一个下载额度，优先响应 Git 查询和模型流。</p><hr><h3>数据存储</h3><p>此设置影响全站的仓库、协作记录、Release 附件、LFS 和同步配置。</p>
     ${path('当前目录',s.Active)}
     ${s.Previous?path('保留的上一次源目录',s.Previous):''}
     ${s.Result?'<p class="hint">'+h(s.Result)+'</p>':''}
@@ -643,7 +643,20 @@ async function storageUsage(){
   node.innerHTML=Object.entries({lfs:'Git LFS',assets:'Release 附件',partials:'未完成上传'}).map(([k,label])=>`<div><small>${label} · ${res[k].Count} 个</small><b>${prettyBytes(res[k].Bytes)}</b></div>`).join('')
  }catch(e){node.textContent=e.message}
 }
+async function editBandwidth(){
+ try{
+  const {rate}=await api('bandwidth')
+  open('大文件上行限速',`<label>全站共享上限（KiB/s）<input required type="number" min="0" max="1048576" step="1" name="Rate" value="${Number(rate)}"></label>
+    <div class="bar">${btn('slowLink','2 Mbps 上行 · 160 KiB/s','small')}${btn('fullSpeed','不限速','small')}</div>
+    <p>输入 0 关闭，最低 16 KiB/s。Release、LFS、Git 大包及普通 HTTP 大响应共享额度，包含局域网。Git 协商和模型流优先，交互期间大文件暂降至 75%。</p>
+    <div class="hint">仅影响 FnGit Link 的响应数据。系统管理、其他应用和协议开销不在额度内。应用后正在进行的下载也会调整。</div>`,'bandwidth','应用到全站')
+ }catch(e){toast(e.message)}
+}
 async function submitExtra(action,values){
+ if(action==='bandwidth'){
+  await api('bandwidth',{Rate:Number(values.Rate)})
+  modal.close();toast('已更新全站大文件限速');return true
+ }
  if(action==='scheduleLocation'||action==='cancelLocation'){
   await api('location',{...values,Action:action==='scheduleLocation'?'schedule':'cancel'})
   modal.close();await dataSettings();return true
@@ -770,6 +783,8 @@ document.addEventListener('click',e=>{
  const {do:op,val}=target.dataset
  switch(op){
   case 'location':dataSettings();break
+  case 'bandwidth':editBandwidth();break
+  case 'slowLink':case 'fullSpeed':modal.querySelector('[name=Rate]').value=op==='slowLink'?160:0;break
  case 'findfile':findFile();break
  case 'ticket':ticketForm(val);break
   case 'editTicket':ticketForm(op);break
