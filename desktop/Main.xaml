@@ -27,6 +27,7 @@
     <Button x:Name="GitNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,3,14,0"/><TextBlock>Git 仓库</TextBlock></StackPanel></Button>
     <Button x:Name="TasksNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" Margin="0,3,14,0"/><TextBlock>下载任务</TextBlock></StackPanel></Button>
     <Button x:Name="MapNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8AB;" Margin="0,3,14,0"/><TextBlock>HTTP 转发</TextBlock></StackPanel></Button>
+    <Button x:Name="DiagnosticsNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D9;" Margin="0,3,14,0"/><TextBlock>连接诊断</TextBlock></StackPanel></Button>
     <Button x:Name="SettingsNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,14,0"/><TextBlock>偏好设置</TextBlock></StackPanel></Button>
    </StackPanel>
    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,16,24">
@@ -99,6 +100,21 @@
      <TextBlock x:Name="ForwardWarning" TextWrapping="Wrap" Foreground="#9C5211" Margin="0,0,0,8"/>
      <StackPanel x:Name="ForwardRows"/>
      <TextBlock Style="{StaticResource tip}" Text="两端需保持在线。整个端口都会共享。OpenAI 兼容客户端可用「复制 /v1」。"/>
+    </StackPanel>
+    <StackPanel x:Name="DiagnosticsPage" Visibility="Collapsed">
+     <Border Style="{StaticResource card}"><StackPanel>
+      <TextBlock Style="{StaticResource title}" Text="连接与本机环境"/>
+      <TextBlock Style="{StaticResource tip}" Text="检查本机 Git、Git LFS 和当前飞牛通道。选择本机仓库可一并检查 origin 的地址映射，不会推送或拉取代码。"/>
+      <WrapPanel>
+       <Button x:Name="Diagnose" Content="重新检查" Style="{StaticResource action}" Margin="0,0,8,4"/>
+       <Button x:Name="CheckMapping" Content="选择仓库并检查…" Margin="0,0,8,4"/>
+       <Button x:Name="CopyReport" Content="复制脱敏报告" Margin="0,0,0,4"/>
+      </WrapPanel>
+      <Border Background="#F5F8FD" CornerRadius="7" Padding="16,12" Margin="0,14,0,2">
+       <TextBlock x:Name="Report" TextWrapping="Wrap" LineHeight="26" Text="请点击重新检查。"/>
+      </Border>
+      <TextBlock Style="{StaticResource tip}" Margin="0,10,0,0" Text="速度为检查期间的通道采样值。报告不含设备地址、账号、文件路径、仓库名和凭据。"/>
+     </StackPanel></Border>
     </StackPanel>
     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
      <Border Style="{StaticResource card}"><StackPanel>

@@ -22,7 +22,7 @@ style = ttk.Style()
 style.theme_use("clam")
 style.configure(".", font=("sans", 11), background="#f5f8ff", foreground="#1b2b3c")
 style.configure("TButton", padding=(12, 8), background="white", bordercolor="#cbd8df")
-style.configure("TNotebook.Tab", padding=(20, 11))
+style.configure("TNotebook.Tab", padding=(12, 11))
 style.map("TNotebook.Tab", background=[("selected", "#dce9ff")])
 style.configure("Accent.TButton", background="#2865f6", foreground="white")
 style.map("Accent.TButton", background=[("active", "#1948bd")])
@@ -40,7 +40,7 @@ def panel(title):
     tabs.add(box, text=title)
     return box
 
-device, git, downloads, relay, settings = [panel(n) for n in ("设备连接", "Git 仓库", "下载任务", "HTTP 转发", "偏好设置")]
+device, git, downloads, relay, diagnostics, settings = [panel(n) for n in ("设备连接", "Git 仓库", "下载任务", "HTTP 转发", "连接诊断", "偏好设置")]
 message = tk.StringVar(value="本机服务  ·  " + address)
 ttk.Label(root, textvariable=message, wraplength=680).pack(anchor="w", padx=25, pady=(0, 15))
 jobs, results = queue.Queue(), queue.Queue()
@@ -565,7 +565,28 @@ def show_tasks(data):
             table.delete(k)
     task_detail()
 
-tabs.bind("<<NotebookTabChanged>>",lambda *_:task_action("task-list") if tabs.select()==str(downloads) else None)
+report=tk.StringVar()
+def diagnose(choose=False):
+    folder=filedialog.askdirectory(mustexist=True,title="选择本机 Git 仓库根目录") if choose else ""
+    if choose and not folder:
+        return
+    report.set("正在检查本机环境和飞牛通道…")
+    copy_report.configure(state="disabled")
+    task_action("diagnose",Folder=folder)
+
+explain(diagnostics,"检查本机 Git、Git LFS 和当前飞牛通道。选择本机仓库可检查 origin 的地址映射，不会拉取或推送代码。")
+checks=line(diagnostics)
+button(checks,"重新检查",diagnose,True)
+button(checks,"选择仓库并检查…",lambda:diagnose(True))
+copy_report=button(checks,"复制脱敏报告",lambda:copy(report.get()))
+ttk.Label(diagnostics,textvariable=report,background="white",padding=12,wraplength=620).pack(fill="x",pady=8)
+explain(diagnostics,"速度为检查期间的采样值。报告不含地址、账号、路径、仓库名和凭据。")
+def tab_changed(*_):
+    if tabs.select()==str(downloads):
+        task_action("task-list")
+    elif tabs.select()==str(diagnostics):
+        diagnose()
+tabs.bind("<<NotebookTabChanged>>",tab_changed)
 explain(git, "将命令粘贴到项目父目录的终端中执行。首次克隆后，可以在 VS Code 中打开项目目录。")
 
 ttk.Label(relay,text="本机 HTTP 地址或端口                              服务名称（可选）").pack(anchor="w")
@@ -663,6 +684,10 @@ def handle(action, data, error):
         if action == "catalog" and current.get("Online"):
             catalog("", [])
             message.set("未获得仓库列表，请检查连接后刷新。")
+        return
+    if action=="diagnose":
+        report.set(data["Report"])
+        copy_report.configure(state="normal")
         return
     if action.startswith("task-"):
         show_tasks(data)

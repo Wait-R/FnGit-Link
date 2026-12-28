@@ -116,7 +116,7 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 			}
 			go func() {
 				defer g.drop(id, c)
-				g.servePeer(uid, s)
+				g.servePeer(uid, s, "http")
 			}()
 		}
 		u, _ := url.Parse(origin)

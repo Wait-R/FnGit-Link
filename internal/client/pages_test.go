@@ -46,7 +46,7 @@ func testPages(t *testing.T, node, mode string) {
 		root.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	_, first := local(t)
+	client, first := local(t)
 	_, second := local(t)
 	ack := make(chan struct{}, 1)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +113,14 @@ func testPages(t *testing.T, node, mode string) {
 	for lines.Scan() {
 		if lines.Text() == "READY" {
 			ready = true
+			report := client.diagnose(ctx, "")
+			expected := "WebSocket"
+			if mode == "poll" {
+				expected = "HTTP 备用通道"
+			}
+			if !strings.Contains(report, expected) || strings.Contains(report, server.URL) {
+				t.Fatalf("通道诊断不符 %s", report)
+			}
 			if mode == "poll" {
 				verifyGit(t, first, second, "")
 			}

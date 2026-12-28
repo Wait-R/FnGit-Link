@@ -54,6 +54,10 @@ type Client struct {
 	workers     sync.WaitGroup
 	mu          sync.RWMutex
 	peer        *link.Socket
+	traffic     *meter
+	paired      bool
+	reconnects  int
+	lastFailure string
 	ticket      string
 	origin      string
 	mode        string
@@ -169,6 +173,12 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
+			return
+		}
+		if c.desktop && in.Action == "diagnose" {
+			report := c.diagnose(r.Context(), in.Folder)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(struct{ Report string }{report})
 			return
 		}
 		// Never hold the control mutex through a long attachment download.
@@ -287,12 +297,19 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 	if err != nil || kind != websocket.MessageText || subtle.ConstantTimeCompare([]byte(ticket), p) != 1 {
 		return
 	}
-	s, err := link.Connect(ws, true)
+	traffic := &meter{ReadWriteCloser: websocket.NetConn(context.Background(), ws, websocket.MessageBinary)}
+	ws.SetReadLimit(4 << 20)
+	s, err := link.ConnectStream(traffic, true)
 	if err != nil {
 		return
 	}
 	defer s.Close()
 	if err := s.Call(context.Background(), "/ready", ""); err != nil {
+		c.mu.Lock()
+		if c.ticket == ticket && c.peer == nil {
+			c.lastFailure = "飞牛通道握手失败，请检查登录和网络"
+		}
+		c.mu.Unlock()
 		return
 	}
 	c.actions.Lock()
@@ -303,6 +320,11 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.peer = s
+	c.traffic = traffic
+	if c.paired {
+		c.reconnects++
+	}
+	c.paired = true
 	c.mu.Unlock()
 	_ = c.refreshForwards(context.Background(), s)
 	c.actions.Unlock()
@@ -312,6 +334,8 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		if c.peer == s {
 			c.peer = nil
+			c.lastFailure = "配对通道已断开，请检查网络、登录或连接窗口"
+			c.traffic = nil
 			c.detachQueue()
 			c.clearForwardsLocked()
 			c.clearLocked()
@@ -340,6 +364,10 @@ func (c *Client) disconnect() {
 	c.peer = nil
 	c.detachQueue()
 	c.ticket = ""
+	c.paired = false
+	c.traffic = nil
+	c.reconnects = 0
+	c.lastFailure = ""
 	c.offer = ""
 	c.waitUntil = time.Time{}
 	c.origin = ""

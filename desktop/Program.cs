@@ -64,7 +64,7 @@ namespace FnGit {
  public class Reply {
   public ReleaseGroup[] Releases;
   public DownloadRow[] Tasks;
-  public string Session;
+  public string Session,Report;
   public long Cache;
   public int Limit;
   public bool Auto;
@@ -158,10 +158,10 @@ namespace FnGit {
    }
   }
   void Select(string k){
-   foreach(string item in new[]{"Connection","Git","Tasks","Map","Settings"}){
+   foreach(string item in new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
     Visible(item+"Page",item==k);B(item+"Nav").Background=Color(k==item?"#EAF1FF":"#FFFFFF");B(item+"Nav").Foreground=Color(k==item?"#245BE4":"#495D77");
    }
-   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?"HTTP 转发":"偏好设置";
+   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?"HTTP 转发":k=="Diagnostics"?"连接诊断":"偏好设置";
    Label("Message").Text="";
   }
   void Render(Reply s){
@@ -231,7 +231,22 @@ namespace FnGit {
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)await ReadTasks();
    }catch(Exception e){if(!quitting)Label("Message").Text=e.GetBaseException().Message;}
   }
+  async Task Diagnose(string folder){
+   Label("Report").Text="正在检查本机环境和飞牛通道…";
+   B("CopyReport").IsEnabled=false;
+   var result=await Api(new{action="diagnose",Folder=folder});
+   Label("Report").Text=result.Report;
+   B("CopyReport").IsEnabled=true;
+  }
   void Wire(){
+   On("DiagnosticsNav",async()=>{Select("Diagnostics");await Diagnose("");});
+   On("Diagnose",()=>Diagnose(""));
+   On("CheckMapping",async()=>{
+    using(var picker=new Forms.FolderBrowserDialog{Description="选择本机 Git 仓库根目录",ShowNewFolderButton=false}){
+     if(picker.ShowDialog()==Forms.DialogResult.OK)await Diagnose(picker.SelectedPath);
+    }
+   });
+   B("CopyReport").Click+=(s,e)=>Copy(Label("Report").Text);
    WireTasks();
    B("ConnectionNav").Click+=(s,e)=>Select("Connection");
    B("SettingsNav").Click+=(s,e)=>{Select("Settings");StartupOptions(false);};
@@ -301,7 +316,9 @@ namespace FnGit {
       if((await Api(new{action="validate",url="http://127.0.0.1:11021/app/fngitlink/"})).Origin!="http://127.0.0.1:11021")throw new Exception("validate failed");
       await EnvironmentForDevice();
       await ReadTasks();
-      foreach(var key in new[]{"Connection","Git","Tasks","Map","Settings"}){
+      await Diagnose("");
+      if(!Label("Report").Text.Contains("本机回环端口"))throw new Exception("诊断报告异常");
+      foreach(var key in new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
        Select(key);main.Measure(new Size(914,650));main.Arrange(new Rect(0,0,914,650));main.UpdateLayout();
        RenderPreview(key);
       }

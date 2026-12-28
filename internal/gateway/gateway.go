@@ -90,7 +90,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		g.servePeer(uid, s)
+		g.servePeer(uid, s, "ws")
 	case r.Method == "POST" && strings.HasPrefix(path, "/bridge/"):
 		g.bridge(w, r, uid, strings.TrimPrefix(path, "/bridge/"))
 	case path == "/meta" && r.Method == "GET":
@@ -120,7 +120,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (g *Gateway) servePeer(uid string, s *link.Socket) {
+func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 	var published string
 	defer func() {
 		g.mu.Lock()
@@ -138,6 +138,7 @@ func (g *Gateway) servePeer(uid string, s *link.Socket) {
 	defer timer.Stop()
 	s.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/ready" {
+			w.Header().Set("X-FnGit-Transport", transport)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
