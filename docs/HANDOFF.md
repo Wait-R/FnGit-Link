@@ -6,6 +6,8 @@
 
 ### 0.4.3 变更
 
+- `internal/gateway/sync_recovery.go` 统一计算下次运行时间，区分授权、限流和暂时失败。保留 `syncRuns` 去重和单仓库锁。写操作丢失响应时先重新读取远端并核对标记，避免直接重放 POST。使用 `go test -race ./internal/gateway -run 'TestSync|TestTwoWaySync' -count=1` 覆盖恢复路径。
+
 - Windows 专项测试需先用 `build.ps1` 构建当前助手，再执行 `go test -tags desktoptest -run TestWindowsDesktop ./internal/client -count=1 -v`。测试只用回环服务、临时配置和临时仓库。真实 FN Connect 已验证部分项目，边界见 0.4.3 验收记录。
 
 - 连接诊断见 `internal/client/diagnostics.go`，利用现有 `/ready` 和复用通道计数。服务端在成功探测时返回通道类型，兼容缺少该响应头的旧版。诊断文本使用固定文案，切勿拼接命令输出、用户路径、异常原文或 URL。
@@ -90,16 +92,16 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 
 测试在临时目录创建独立仓库，通过本机回环地址模拟 NAS 和两个 UID。子进程在接收端中断下载并退出。父进程核对磁盘缓存后，用同一端口和缓存目录启动新的助手实例。撤权期间列表和下载均应返回 404。恢复只读权限后，任务中的 `Saved` 和下载响应的 `X-FnGit-Resumed` 都应等于缓存字节数。最后核对完整长度、SHA-256、缓存文件清理和任务进度归零。中断位置随实际读写分块变化，不要硬编码偏移量。
 
-### 0.4.2-1 之后的开发中改动
+### 0.4.2-1 之后的传输回归
 
-本轮以 `7107fad` 为起点。已安装版本仍为 0.4.2-1，以下改动需从新源码构建助手才生效。保留原缓存路径、NAS 接口和数据格式，未发布安装包。
+以下回归从 `7107fad` 起加入，0.4.3 延续这些修复。保留原缓存路径和 NAS 接口。
 
 - `go test ./internal/client -run '^TestReleaseCache$' -count=1 -v` 检查过期、四项上限、越界、损坏和同名替换。旧缓存无需转换。收到 416 时仅在原连接上保留原摘要重试一次，412 清除被替换附件的缓存，404 保留有效缓存。拼接时最后一个字节要等完整摘要匹配才发送，桌面端仍需自行校验。
 - `go test -race ./internal/client -run '^TestRelease(WeakNetwork|Disconnect)$' -count=3 -v` 在模拟浏览器中继内延迟下行帧并两次切断 WebSocket，再对同一助手重复配对。并发断开时，缓存目录须与连接一起在读锁内取得，不能在解锁后重新取转发配置。
 - `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。此项独立运行，无需 Tk 窗口。
 - `go test ./internal/client -run '^TestConcurrentTransfers$' -count=1 -v -timeout 3m` 在同一助手连接上同时验证 Git、LFS、Release 和 HTTP 流式转发。默认附件和 LFS 对象各 8 MiB，6 路 SSE 与 48 个短请求。设置 `FNGIT_LARGE=1` 后两份文件各 110 MiB，12 路 SSE 与 96 个短请求。
 
-四个新增用例都包含在 Go 完整回归中，当前共 30 个顶层测试。Python 的 5 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
+以下用例包含在 Go 完整回归中，0.4.3 共 37 个顶层测试。Python 的 5 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./internal/client -run '^Test(ConcurrentTransfers|ReleaseCache|ReleaseDisconnect|ReleaseWeakNetwork)$' -shuffle=on -count=10 -timeout 3m -v
@@ -136,14 +138,15 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 
 使用独立的 `pwsh` 进程可避免 `build.ps1` 切换到 Linux 交叉编译环境后影响本机测试。流程会生成 Windows 单文件、Linux 助手，并将两者嵌入 x86 FPK。归档脚本生成离线 ZIP、源码 ZIP 和校验清单。归档前检查 `docs/` 等打包目录中没有本机私有资料。`.tools/`、`build/`、`dist/` 均不随 Git 克隆，旧电脑临时自动化脚本和截图也不在源码内。
 
-升级版本时先运行 `git grep -n -F '0.4.2-1' -- package cmd desktop internal README.md`，同步更新 manifest、两端界面、控制台和网页版本。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
+升级版本时先运行 `git grep -n -F '0.4.3' -- package cmd desktop internal README.md`，同步更新 manifest、两端界面、控制台和网页版本。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
 
 ## 4. 目前验证到哪里
 
 | 范围 | 已有证据及限制 |
 | --- | --- |
 | 飞牛局域网 | 0.4.2-1 已原地升级。一个真实 NAS 身份，独立测试仓库只读 clone、fetch、fsck、LFS 拉取及校验、110 MiB Release 附件中断重试通过。原有数据未迁移 |
-| 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。跨进程附件续传已纳入 Go 回归，结果见[验收记录](0.4.2-验收记录.md)。桌面任务需重新选择同一附件，未实现全局自动恢复队列 |
+| 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。跨进程续传、任务队列、诊断和同步恢复结果见[验收记录](0.4.3-验收记录.md) |
+| 真实 FN Connect | Windows 0.4.3 开发版配合飞牛 0.4.2-1，固定地址、独立分支小文件推送验证和 110 MiB LFS 下载通过。未在 NAS 上安装 0.4.3 |
 | GitHub 同步 | 可选范围、约五分钟轮询、无冲突分歧自动合并、冲突页。已有里程碑按编号关联。导入审查摘要，发出署名 COMMENT，不代批、不复制逐行审查。新机器克隆源码无需开启同步 |
 | Git 兼容性 | 首选系统 Git。默认分支保护需要系统 Git，开启后会阻止直推及自动同步写入该分支，PR 需要另一位有写权限的成员审批。部分克隆、原子推送等能力依赖后端。SSH 和 LFS 文件锁尚未覆盖 |
 
@@ -151,8 +154,8 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 
 1. **本机回归。** 新环境先执行第一节的检查。缓存边界与跨进程续传分别覆盖预写分片和真实中断缓存，两组都要保留。
 2. **局域网协作。** 由设备所有者自行创建并登录第二个受限 NAS 账号。只用独立测试库，核对只读、讨论、写入、撤权、禁止直推、禁止自批及新提交使审批失效。两个使用同一身份的助手无法覆盖此项。
-3. **等待明确开启外网验收。** 当前验收范围限局域网。获准后按 [外网测试指南](0.4.2-外网测试指南.md) 从热点下登录、只读克隆开始，再逐步验证推拉、LFS、附件、重连和两端 HTTP 流式响应。只走 FN Connect。
+3. **继续外网验收。** 按 [外网测试指南](0.4.2-外网测试指南.md) 验证 Release 任务中断恢复、LFS 上传、切网重连、VS Code 和跨网络 HTTP 流式响应。只用独立测试库，设备升级另行确认。
 4. **另行验证真实 GitHub 同步。** 使用独立私有测试库和最小范围的凭据。先验证单向变化和回环去重，再测分歧、冲突、分类和审查。不得将本源码库或生产仓库作为同步实验目标。
 5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
 
-继续阅读 [使用说明](0.4.2-使用说明.md)、[验收记录](0.4.2-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。
+继续阅读 [使用说明](0.4.3-使用说明.md)、[验收记录](0.4.3-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。

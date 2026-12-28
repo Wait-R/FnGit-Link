@@ -49,7 +49,7 @@ func (r *gitHubRemote) send(ctx context.Context, method, target, content, accept
 	}
 	resp, e := r.client.Do(req)
 	if e != nil {
-		return nil, errors.New("GitHub 连接失败或请求超时")
+		return nil, temporary("GitHub 连接失败或请求超时")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
@@ -59,7 +59,7 @@ func (r *gitHubRemote) send(ctx context.Context, method, target, content, accept
 				return r.send(ctx, "GET", u.String(), "", accept, nil, 0, false)
 			}
 		}
-		return nil, fmt.Errorf("GitHub 返回 HTTP %d，请检查令牌权限、请求限额和仓库状态", resp.StatusCode)
+		return nil, hubHTTPError(resp, auth)
 	}
 	return resp, nil
 }
@@ -73,7 +73,10 @@ func safeStorage(u *url.URL) bool {
 func decodeHub(body io.ReadCloser, out any) error {
 	defer body.Close()
 	b, e := io.ReadAll(io.LimitReader(body, 16<<20+1))
-	if e != nil || len(b) > 16<<20 || json.Unmarshal(b, out) != nil {
+	if e != nil {
+		return temporary("GitHub 响应读取中断")
+	}
+	if len(b) > 16<<20 || json.Unmarshal(b, out) != nil {
 		return errors.New("GitHub 响应过大或格式异常")
 	}
 	return nil

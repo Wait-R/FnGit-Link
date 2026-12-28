@@ -417,22 +417,24 @@ function syncPanel(){
  const m=data.repo,s=data.sync||{},enabled=s.Enabled,paused=s.Paused
  const ready=m.State==='active'&&data.backend==='Git Smart HTTP',secure=origin.startsWith('https://')
  const busy=['running','queued'].includes(s.Status)
+ const limited=s.Limited&&s.Next>Date.now()/1000
  const stamp=n=>new Date(n*1000).toLocaleString('zh-CN',{hour12:false})
  const label=st=>({queued:'等待执行',running:'同步中',paused:'已暂停',attention:'需要处理',ok:'已完成',off:'已关闭',error:'读取失败'})[st]||'已关闭'
  const commit=hash=>hash?`<code title="${h(hash)}">${h(hash.slice(0,12))}</code>`:'已删除或不存在'
  const history=s.History||[]
- return `<div class="bar"><h3>GitHub 双向同步</h3><span class="pill">${label(s.Status)}</span><div class="grow"></div>${a({name:m.Name,view:'conflicts'},'处理冲突'+badge(s.Conflicts),'button small')}${btn('syncRefresh','刷新状态','small')}</div>
- ${s.Repo?`<p><b>${h(s.Repo)}</b>${enabled?' · 每 5 分钟':''}</p>
- <small>${s.Last?'上次完成 '+stamp(s.Last):'尚未完成同步'}${s.Next?' · 预计下次 '+stamp(s.Next):''}</small>
+ return `<div class="bar"><h3>GitHub 双向同步</h3><span class="pill">${s.Attempts?'等待重试':label(s.Status)}</span><div class="grow"></div>${a({name:m.Name,view:'conflicts'},'处理冲突'+badge(s.Conflicts),'button small')}${btn('syncRefresh','刷新状态','small')}</div>
+ ${s.Repo?`<p><b>${h(s.Repo)}</b>${enabled&&!s.Attempts?' · 每 5 分钟':''}</p>
+ <small>${s.Last?'上次完成 '+stamp(s.Last):'尚未完成同步'}${s.Next?(s.Attempts?' · 自动重试 ':' · 预计下次 ')+stamp(s.Next):''}</small>
  <p>已记录 ${s.Refs} 个分支和标签 · ${s.Issues} 条 Issue 和 PR · ${s.Releases} 个 Release · ${s.Assets} 个附件</p>`:''}
  <p>同步分支、标签与 Git LFS${s.SkipTickets?'':'、Issue、PR 和评论'}${s.SkipReleases?'':'、Release 和附件'}。分支分歧时尝试自动合并，不强推、不传播删除。</p>
  ${s.Detail?`<p class="hint ${['attention','error'].includes(s.Status)?'caution':''}">${h(s.Detail)}</p>`:''}
  ${!ready?'<p>仅支持使用系统 Git 的可写仓库。</p>':!secure?'<p>配置令牌请从 HTTPS 飞牛页面打开此仓库。</p>':''}
  <div class="bar">
- ${ready&&secure&&!busy?btn('syncEnable',enabled||paused?'更换令牌并同步':'启用同步',enabled||paused?'':'primary'):ready&&!secure&&!enabled&&!paused?'<button disabled>启用同步</button>':''}
- ${enabled&&!busy?btn('syncNow','立即同步'):''}
+ ${ready&&secure&&!busy&&!limited?btn('syncEnable',enabled||paused?'更换令牌并同步':'启用同步',enabled||paused?'':'primary'):ready&&!secure&&!enabled&&!paused?'<button disabled>启用同步</button>':''}
+ ${enabled&&!busy&&!limited?btn('syncNow','立即同步'):''}
+ ${limited?'<small>GitHub 限流中，到期后可再次提交同步请求。</small>':''}
  ${paused&&ready?btn('syncScope','修改同步范围'):''}
- ${enabled?btn('syncPause','暂停同步'):paused&&ready?btn('syncResume','恢复同步','primary'):''}
+ ${enabled?btn('syncPause','暂停同步'):paused&&ready&&!limited?btn('syncResume','恢复同步','primary'):''}
  ${enabled||paused?btn('syncDisable','停止并清除令牌','red'):''}</div>
  ${history.length?`<h4>最近运行记录 · ${history.length} / 20</h4>${history.map((r,i)=>`<details class="run" ${!i&&r.Status==='attention'?'open':''}><summary>${stamp(r.Started)} · ${h(r.Trigger)} · ${label(r.Status)} · ${Math.max(0,r.Finished-r.Started)} 秒</summary>
  <p>分支与标签 · 推送 ${r.Sent} · 拉取 ${r.Received} · 自动合并 ${r.Merged} · 需处理 ${r.Failed}</p>
@@ -739,7 +741,7 @@ function detail(){
   }
  }
  if(!data.branches.length&&view==='tree')body='<div class="layout"><section>'+body+'</section>'+sidebar(m,ref)+'</div>'
- page.innerHTML=head+(view!=='settings'&&view!=='conflicts'&&['attention','error'].includes(data.sync?.Status)?`<aside class="hint caution"><b>GitHub 同步需要处理</b> · ${h(data.sync.Detail)} ${a({name:n,view:'conflicts'},'查看冲突')}</aside>`:'')+body
+ page.innerHTML=head+(view!=='settings'&&view!=='conflicts'&&['attention','error'].includes(data.sync?.Status)?`<aside class="hint caution"><b>${data.sync.Attempts?'GitHub 同步等待重试':'GitHub 同步需要处理'}</b> · ${h(data.sync.Detail)} ${data.sync.Conflicts?a({name:n,view:'conflicts'},'查看冲突'):a({name:n,view:'settings'},'查看同步设置')}</aside>`:'')+body
  if(view==='settings')scheduleSync()
  if($('insights'))insights(seq)
  if($('refs'))$('refs').onchange=e=>go({name:n,ref:e.target.value,view:view==='history'?'history':''})

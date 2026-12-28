@@ -149,6 +149,9 @@ func (r *gitHubRemote) syncAssets(ctx context.Context, dir string, t *release, v
 		return errors.New("GitHub 版本超过 100 个附件")
 	}
 	for _, a := range v.Assets {
+		if a.State == "starter" {
+			return errors.New("GitHub 仍有未完成的附件上传，请在发布页核对后再同步")
+		}
 		if a.ID <= 0 || !validAsset(a.Name) || a.Size < 0 || a.Size > blobLimit || a.State != "uploaded" {
 			return errors.New("GitHub 附件名称、状态或大小不受支持")
 		}
@@ -167,6 +170,9 @@ func (r *gitHubRemote) syncAssets(ctx context.Context, dir string, t *release, v
 			item, e := saveBlob(dir, "assets", res.Body, digest, a.Size)
 			res.Body.Close()
 			if e != nil {
+				if item.Size < a.Size && item.SHA256 != "" {
+					return temporary("GitHub 附件下载中断")
+				}
 				return errors.New("GitHub 附件下载校验失败")
 			}
 			digest = item.SHA256
@@ -204,7 +210,10 @@ func (r *gitHubRemote) syncAssets(ctx context.Context, dir string, t *release, v
 			return e
 		}
 		var item hubAsset
-		if decodeHub(res.Body, &item) != nil || item.ID <= 0 || item.Name != a.Name || item.Size != a.Size || item.Digest != "" && item.Digest != "sha256:"+a.SHA256 {
+		if e := decodeHub(res.Body, &item); e != nil {
+			return e
+		}
+		if item.ID <= 0 || item.Name != a.Name || item.Size != a.Size || item.Digest != "" && item.Digest != "sha256:"+a.SHA256 {
 			return errors.New("上传后附件名称或摘要发生变化，请检查 GitHub 发布页")
 		}
 		c.Assets[key(a.Name)] = fmt.Sprintf("%d:%s", item.ID, a.SHA256)

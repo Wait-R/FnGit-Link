@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -155,7 +154,10 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 			Error   *struct{ Code int }
 		}
 	}
-	if decodeHub(res.Body, &batch) != nil || len(batch.Objects) != 1 || batch.Objects[0].lfsObject != obj || batch.Objects[0].Error != nil {
+	if e := decodeHub(res.Body, &batch); e != nil {
+		return e
+	}
+	if len(batch.Objects) != 1 || batch.Objects[0].lfsObject != obj || batch.Objects[0].Error != nil {
 		return errors.New("GitHub 缺少 LFS 对象或配额不足")
 	}
 	actions := batch.Objects[0].Actions
@@ -165,7 +167,10 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 			return err
 		}
 		defer response.Body.Close()
-		if _, err = saveBlob(dir, "lfs", response.Body, obj.OID, obj.Size); err != nil {
+		if item, err := saveBlob(dir, "lfs", response.Body, obj.OID, obj.Size); err != nil {
+			if item.Size < obj.Size && item.SHA256 != "" {
+				return temporary("GitHub LFS 下载中断")
+			}
 			return errors.New("GitHub LFS 下载或 SHA-256 校验失败")
 		}
 	} else if a, ok := actions[op]; ok {
@@ -209,11 +214,11 @@ func (r *gitHubRemote) lfsAction(ctx context.Context, a lfsAction, method string
 	req.ContentLength = size
 	res, e := r.client.Do(req)
 	if e != nil {
-		return nil, errors.New("GitHub LFS 连接失败")
+		return nil, temporary("GitHub LFS 连接失败")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		res.Body.Close()
-		return nil, fmt.Errorf("GitHub LFS 返回 HTTP %d", res.StatusCode)
+		return nil, hubHTTPError(res, false)
 	}
 	return res, nil
 }

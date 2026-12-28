@@ -110,6 +110,10 @@ func (g *Gateway) syncTickets(ctx context.Context, uid, name, dir string, r *git
 			for j, t := range list {
 				if t.Remote == 0 && kind == t.Kind && strings.HasSuffix(v.Body, marker(t.Number, 0)) {
 					i = j
+					// 已创建但未收到响应。还原创建时的 open 基线，让本地已关闭的记录补发关闭操作。
+					if t.Title == v.Title && t.Body == strings.TrimSuffix(v.Body, marker(t.Number, 0)) {
+						c.Issues[n] = fingerprint(t.Title, t.Body, "open")
+					}
 					ok = true
 					break
 				}
@@ -232,6 +236,9 @@ func (g *Gateway) syncTickets(ctx context.Context, uid, name, dir string, r *git
 		}
 		if c.Details {
 			if e := syncClassification(ctx, r, c, t, sources[t.Remote]); e != nil {
+				if hubInterrupted(e) {
+					return e
+				}
 				warnings = append(warnings, e.Error())
 			}
 		}
@@ -265,6 +272,10 @@ func (g *Gateway) syncTickets(ctx context.Context, uid, name, dir string, r *git
 			}
 			count++
 			if err := g.syncReviews(ctx, dir, r, c, t); err != nil {
+				if hubInterrupted(err) {
+					c.ReviewCursor = j
+					return err
+				}
 				warnings = append(warnings, fmt.Sprintf("PR #%d 审阅同步失败，%s", t.Number, err))
 			}
 		}

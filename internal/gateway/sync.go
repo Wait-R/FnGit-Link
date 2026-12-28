@@ -38,6 +38,9 @@ type syncRun struct {
 }
 
 type syncConfig struct {
+	Attempts                  int
+	RetryAt                   int64
+	Limited                   bool
 	Metadata                  map[int]string
 	Conflicts                 []issueConflict
 	ReviewCursor              int
@@ -56,6 +59,8 @@ type syncConfig struct {
 	Releases                  map[string]string
 }
 type syncView struct {
+	Attempts                       int
+	Limited                        bool
 	Details, Reviews               bool
 	Conflicts                      int
 	SkipTickets, SkipReleases      bool
@@ -93,6 +98,15 @@ func syncSummary(dir string) syncView {
 	v := syncView{Details: c.Details, Reviews: c.Reviews, Conflicts: len(c.Conflicts), SkipTickets: c.SkipTickets, SkipReleases: c.SkipReleases, Enabled: c.Enabled, Paused: c.Paused, Repo: c.Repo, Status: c.Status, Detail: c.Detail, Last: c.Last, Started: c.Started, History: c.History, Refs: len(c.Refs), Issues: len(c.Issues), Releases: len(c.Releases), Assets: len(c.Assets)}
 	if c.Enabled && c.Status != "queued" && c.Status != "running" {
 		v.Next = c.Started + 300
+		if c.RetryAt > 0 {
+			v.Next = c.RetryAt
+			v.Attempts = c.Attempts
+			v.Limited = c.Limited
+		}
+	}
+	if c.Paused && c.Limited && c.RetryAt > time.Now().Unix() {
+		v.Limited = true
+		v.Next = c.RetryAt
 	}
 	return v
 }
@@ -193,6 +207,10 @@ func (g *Gateway) configureSync(w http.ResponseWriter, r *http.Request, uid stri
 		problem(w, 409, "当前同步需要可写仓库和系统 Git")
 		return
 	}
+	if c.Limited && c.RetryAt > time.Now().Unix() && (q.Action == "now" || q.Action == "resume" || q.Action == "enable") {
+		problem(w, 409, "GitHub 限流中，请等待下次检查时间")
+		return
+	}
 	switch q.Action {
 	case "resolve":
 		if !q.Confirm {
@@ -280,6 +298,9 @@ func (g *Gateway) configureSync(w http.ResponseWriter, r *http.Request, uid stri
 		problem(w, 400, "操作无效")
 		return
 	}
+	if q.Action == "enable" || q.Action == "resume" || q.Action == "now" || q.Action == "disable" {
+		c.RetryAt, c.Attempts, c.Limited = 0, 0, false
+	}
 	if saveJSON(dir, syncFile, c) != nil {
 		problem(w, 500, "保存同步设置失败")
 		return
@@ -320,7 +341,7 @@ func (g *Gateway) SyncLoop(ctx context.Context) {
 					continue
 				}
 				c, e := loadSync(path)
-				if e == nil && c.Enabled && (c.Status == "queued" || time.Now().Unix()-c.Started >= 300) {
+				if e == nil && c.due(time.Now().Unix()) {
 					go g.runSync(ctx, u.Name(), name, false)
 				}
 			}
@@ -355,13 +376,18 @@ func (g *Gateway) runSync(parent context.Context, uid, name string, force bool) 
 	}
 	defer g.locks.take("sync/"+dir, true, false)()
 	c, e := loadSync(dir)
-	if e != nil || !c.Enabled || !validGitHubSlug(c.Repo) || force && c.Status != "queued" || c.Status != "queued" && time.Now().Unix()-c.Started < 300 {
+	if e != nil || !c.due(time.Now().Unix()) || !validGitHubSlug(c.Repo) || force && c.Status != "queued" {
 		return
 	}
 	trigger := "定时"
 	if c.Status == "queued" {
 		trigger = "手动"
+	} else if c.Status == "running" {
+		trigger = "中断恢复"
+	} else if c.RetryAt > 0 {
+		trigger = "自动重试"
 	}
+	c.RetryAt, c.Limited = 0, false
 	c.Started = time.Now().Unix()
 	c.run = &syncRun{Trigger: trigger, Started: c.Started}
 	c.Status = "running"
@@ -380,15 +406,15 @@ func (g *Gateway) runSync(parent context.Context, uid, name string, force bool) 
 		}
 		box, e := g.secret(false)
 		if e != nil {
-			return errors.New("请重新配置 GitHub 令牌")
+			return &hubFailure{message: "无法读取已保存的凭据，请重新配置 GitHub 令牌", pause: true}
 		}
 		raw, e := base64.StdEncoding.DecodeString(c.Sealed)
 		if e != nil {
-			return errors.New("请重新配置 GitHub 令牌")
+			return &hubFailure{message: "无法读取已保存的凭据，请重新配置 GitHub 令牌", pause: true}
 		}
 		token, e := box.Open(nil, nil, raw, []byte(uid+"/"+name+"/"+c.Repo))
 		if e != nil {
-			return errors.New("请重新配置 GitHub 令牌")
+			return &hubFailure{message: "无法读取已保存的凭据，请重新配置 GitHub 令牌", pause: true}
 		}
 		create := g.syncRemote
 		if create == nil {
@@ -397,18 +423,11 @@ func (g *Gateway) runSync(parent context.Context, uid, name string, force bool) 
 		remote := create(c.Repo, string(token))
 		return g.syncProject(ctx, uid, name, dir, remote, &c)
 	}
-	if e := run(); e != nil {
-		c.Status = "attention"
-		c.Detail = e.Error()
-	} else {
-		c.Status = "ok"
-		c.Detail = "分支、标签和协作记录已检查"
+	result := run()
+	if ctx.Err() != nil && !hubInterrupted(result) {
+		result = ctx.Err()
 	}
-	if ctx.Err() != nil {
-		c.Status = "attention"
-		c.Detail = "同步已取消或超时，将在下次同步时重新核对两端"
-	}
-	c.Last = time.Now().Unix()
+	c.finishSync(result, time.Now().Unix())
 	c.run.Status, c.run.Detail, c.run.Finished = c.Status, c.Detail, c.Last
 	c.History = append([]syncRun{*c.run}, c.History[:min(19, len(c.History))]...)
 	_ = saveJSON(dir, syncFile, c)

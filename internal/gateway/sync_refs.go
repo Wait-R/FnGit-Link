@@ -59,6 +59,15 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 		return errors.New("读取飞牛仓库失败")
 	}
 	if exchange("hub", "fetch") != nil {
+		if !r.local {
+			// Git 的错误输出可能包含地址。用只读 API 确认是否被限流或拒绝凭据。
+			res, err := r.send(ctx, "GET", r.api, "", "application/vnd.github+json", nil, 0, true)
+			if err != nil {
+				return err
+			}
+			res.Body.Close()
+			return temporary("读取 GitHub 失败，请检查网络和对象格式")
+		}
 		return errors.New("读取 GitHub 失败，请检查仓库名称、网络、令牌和对象格式")
 	}
 	raw, e := g.gitLocal(ctx, work, "for-each-ref", "--format=%(objectname) %(refname)", "refs/nas", "refs/hub")
@@ -167,6 +176,9 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 					c.run.Failures = append(c.run.Failures, syncFailure{Ref: key, NAS: left, Hub: right, Message: err.Error()})
 				}
 			}
+			if hubInterrupted(err) {
+				return err
+			}
 			if strings.HasPrefix(key, "tags/") {
 				tagConflict = true
 			}
@@ -178,11 +190,17 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 	}
 	if !c.SkipTickets {
 		if e := g.syncTickets(ctx, uid, name, dir, r, c); e != nil {
+			if hubInterrupted(e) {
+				return e
+			}
 			problems = append(problems, e.Error())
 		}
 	}
 	if !tagConflict && !c.SkipReleases {
 		if e := g.syncReleases(ctx, uid, name, dir, r, c); e != nil {
+			if hubInterrupted(e) {
+				return e
+			}
 			problems = append(problems, e.Error())
 		}
 	} else if !c.SkipReleases {
