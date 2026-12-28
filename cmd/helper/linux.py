@@ -44,7 +44,8 @@ device, git, downloads, relay, diagnostics, settings = [panel(n) for n in ("设�
 message = tk.StringVar(value="本机服务  ·  " + address)
 ttk.Label(root, textvariable=message, wraplength=680).pack(anchor="w", padx=25, pady=(0, 15))
 jobs, results = queue.Queue(), queue.Queue()
-busy = False
+# 主线程记录从入队到收到结果的请求数，包含工作线程已取出但尚未完成的请求。
+pending = 0
 current, names = {}, {}
 def worker():
     while True:
@@ -63,17 +64,14 @@ def worker():
                 result["ID"]=args["id"]
             results.put((action, result, ""))
         except Exception as error:
-            results.put((action, {}, str(error)))
+            results.put((action, {"ID":args.get("id")}, str(error)))
         finally:
             conn.close()
 threading.Thread(target=worker, daemon=True).start()
 
 def act(action, **args):
-    global busy
-    if busy:
-        return
-    busy = True
-    jobs.put((action, args))
+    if not pending:
+        task_action(action, **args)
 
 def copy(value):
     if value:
@@ -126,7 +124,7 @@ def remember(value, origin, reconnect):
         message.set("无法保存地址，下次需要重新输入。")
 def login(automatic=False):
     global entry, waiting
-    if busy or current.get("Online"):
+    if pending or current.get("Online"):
         return
     entry = host.get().strip()
     short = re.fullmatch(r"https://fnos\.net/[\w-]{1,100}/?", entry, re.ASCII | re.I)
@@ -140,7 +138,7 @@ def login(automatic=False):
         act("connect", url=entry)
 def disconnect():
     global waiting
-    if busy:
+    if pending:
         return
     waiting = False
     remember(entry, current.get("Origin",""), False)
@@ -485,8 +483,8 @@ button(actions,"Release 附件",pick_release)
 
 # 任务由本机引擎调度。即使正在刷新状态也要接收用户的操作。
 def task_action(action, **args):
-    global busy
-    busy=True
+    global pending
+    pending += 1
     jobs.put((action,args))
 
 task_hint=tk.StringVar(value="在 Git 仓库中打开 Release 附件，按 Ctrl 或 Shift 多选后加入队列。")
@@ -701,10 +699,8 @@ def catalog(uid, rows):
 def handle(action, data, error):
     global waiting
     if action=="forward-probe":
-        if error:
-            probe_report.set("检测中断，请检查连接。")
-        elif data["ID"]==selected().get("ID") and selected().get("Online"):
-            probe_report.set(data["Report"])
+        if data["ID"]==selected().get("ID") and selected().get("Online"):
+            probe_report.set("检测中断，请检查连接。" if error else data["Report"])
         return
     if error:
         message.set(error)
@@ -763,16 +759,17 @@ def handle(action, data, error):
         catalog("", [])
 
 def poll():
-    global busy
+    global pending
     if not results.empty():
-        busy = not jobs.empty() or not results.empty()
-        handle(*results.get())
+        result = results.get()
+        pending -= 1
+        handle(*result)
     root.after(90,poll)
 ticks = 0
 def tick():
     global ticks
     ticks += 1
-    if tabs.select()==str(downloads) and not busy:
+    if tabs.select()==str(downloads) and not pending:
         task_action("task-list")
         task_action("status")
     else:

@@ -6,6 +6,8 @@
 
 ### 0.4.3 变更
 
+- Linux 界面用主线程待处理请求数恢复状态轮询。新增 `linux_queue_test.py`。0.4.3-1 未签名包指纹见验收记录。NAS 仍运行 0.4.3，保留配置和数据，无需为转发修复立即升级。
+
 - 0.4.3-1 在 `internal/client/forward_probe.go` 增加逐链接检测。只访问当前已发布的服务，经原账号通道发送固定请求。Windows 双实例已用真实 FN Connect 联测两个方向，飞牛为 0.4.3。两台独立电脑仍待验收。
 
 - 0.4.3-1 将 HTTP 路径和同服务跳转处理限定在固定链接，未改 Git 路径。`TestForwardHTTP` 包含原生客户端跟随跳转、拒绝跨链接来源、编码路径和双工收发。
@@ -104,10 +106,10 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 
 - `go test ./internal/client -run '^TestReleaseCache$' -count=1 -v` 检查过期、四项上限、越界、损坏和同名替换。旧缓存无需转换。收到 416 时仅在原连接上保留原摘要重试一次，412 清除被替换附件的缓存，404 保留有效缓存。拼接时最后一个字节要等完整摘要匹配才发送，桌面端仍需自行校验。
 - `go test -race ./internal/client -run '^TestRelease(WeakNetwork|Disconnect)$' -count=3 -v` 在模拟浏览器中继内延迟下行帧并两次切断 WebSocket，再对同一助手重复配对。并发断开时，缓存目录须与连接一起在读锁内取得，不能在解锁后重新取转发配置。
-- `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。此项独立运行，无需 Tk 窗口。
+- `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。另用 `python -B cmd/helper/testdata/linux_queue_test.py -v` 测试状态轮询、并发排队和连续连接。两组都无需 Tk 窗口。
 - `go test ./internal/client -run '^TestConcurrentTransfers$' -count=1 -v -timeout 3m` 在同一助手连接上同时验证 Git、LFS、Release 和 HTTP 流式转发。默认附件和 LFS 对象各 8 MiB，6 路 SSE 与 48 个短请求。设置 `FNGIT_LARGE=1` 后两份文件各 110 MiB，12 路 SSE 与 96 个短请求。
 
-以下用例包含在 Go 完整回归中，0.4.3-1 共 41 个顶层测试。Python 的 5 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
+以下用例包含在 Go 完整回归中，0.4.3-1 共 41 个顶层测试。Python 的 8 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./internal/client -run '^Test(ConcurrentTransfers|ReleaseCache|ReleaseDisconnect|ReleaseWeakNetwork)$' -shuffle=on -count=10 -timeout 3m -v
