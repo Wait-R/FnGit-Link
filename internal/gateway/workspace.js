@@ -59,7 +59,7 @@ $('workspace').innerHTML=`<header class="mast"><div class="top">
  <label class="appearance" title="切换主题"><span id="theme-icon"></span><select aria-label="主题" id="theme-select">${Object.entries(themes).map(([k,v])=>`<option value="${k}">${v[1]}</option>`).join('')}</select>${ico('down',13)}</label>
  <span id="identity"></span></div><div id="navbar"></div></header>
  <div id="page" aria-live="polite"></div>
- <footer>${ico('branch',16)} FnGit Link 0.4.2-1 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
+ <footer>${ico('branch',16)} FnGit Link 0.4.3 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
  <dialog id="modal"></dialog><div id="notice" role="status" hidden></div>`;
 applyTheme()
 $('theme-select').onchange=e=>{theme=e.target.value;try{localStorage.setItem(themeKey,theme)}catch{}applyTheme()}

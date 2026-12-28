@@ -176,6 +176,9 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		c.disconnect()
 		return errors.New("设备或账号已变化，请重新连接")
 	}
+	if c.desktop && c.queue == nil {
+		c.attachQueue(s)
+	}
 	c.fwd.remote = info.Services
 	c.fwd.warning = ""
 	for _, entry := range c.fwd.saved {

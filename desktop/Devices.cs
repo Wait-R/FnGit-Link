@@ -278,20 +278,22 @@ namespace FnGit {
    var win=new Window{Owner=main,Width=590,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
     WindowStartupLocation=WindowStartupLocation.CenterOwner,Title="Release 附件 · "+selected,Content=box,Background=Color("#FFFFFF"),FontSize=14};
    var version=new ComboBox{ItemsSource=versions,DisplayMemberPath="Tag",MinHeight=32,Margin=new Thickness(0,6,0,14)};
-   var files=new ListBox{DisplayMemberPath="Display",Height=122,Margin=new Thickness(0,6,0,12),BorderBrush=Color("#DAE3F1"),Padding=new Thickness(6)};
+   var files=new ListBox{SelectionMode=SelectionMode.Extended,DisplayMemberPath="Display",Height=122,Margin=new Thickness(0,6,0,12),BorderBrush=Color("#DAE3F1"),Padding=new Thickness(6)};
    var meta=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Color("#59636E"),MinHeight=62};
    var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12),Foreground=Color("#34495E")};
    var bar=new ProgressBar{Height=6,Minimum=0,Maximum=100,Foreground=Color("#2865F6"),Margin=new Thickness(0,6,0,10)};
    var save=new Button{Content="下载并校验",MinWidth=116,Height=34,Background=Color("#2865F6"),Foreground=Color("#FFFFFF")};
    var cancel=new Button{Content="关闭",Width=84,Margin=new Thickness(10,0,0,0)};
    var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+   var enqueue=new Button{Content="加入下载队列",MinWidth=118,Margin=new Thickness(0,0,10,0)};
+   buttons.Children.Add(enqueue);
    buttons.Children.Add(save);buttons.Children.Add(cancel);
    box.Children.Add(new TextBlock{Text="发布标签",FontWeight=FontWeights.SemiBold});box.Children.Add(version);
-   box.Children.Add(new TextBlock{Text="下载任务  ·  选择文件后下载或继续",FontWeight=FontWeights.SemiBold});box.Children.Add(files);
+   box.Children.Add(new TextBlock{Text="下载任务  ·  按住 Ctrl 或 Shift 多选后加入队列",FontWeight=FontWeights.SemiBold});box.Children.Add(files);
    box.Children.Add(meta);box.Children.Add(bar);box.Children.Add(note);box.Children.Add(buttons);
    System.Threading.CancellationTokenSource running=null;
    files.SelectionChanged+=(s,e)=>{
-    var file=files.SelectedItem as ReleaseFile;save.IsEnabled=file!=null;bar.Value=0;
+    var file=files.SelectedItem as ReleaseFile;save.IsEnabled=file!=null&&files.SelectedItems.Count==1;bar.Value=0;
     meta.Text=file==null?"":String.Format("{0:N0} 字节\nSHA-256  {1}",file.Size,file.SHA256);
     save.Content=file!=null&&file.Saved>0?"继续下载":"下载并校验";
     if(file!=null)bar.Value=file.Saved*100.0/Math.Max(1,file.Size);
@@ -301,6 +303,22 @@ namespace FnGit {
    version.SelectedIndex=0;
    cancel.Click+=(s,e)=>{if(running==null)win.Close();else running.Cancel();};
    win.Closing+=(s,e)=>{if(running!=null){running.Cancel();e.Cancel=true;}};
+   enqueue.Click+=async(s,e)=>{
+    var group=version.SelectedItem as ReleaseGroup;
+    if(running!=null||files.SelectedItems.Count==0||group==null)return;
+    var list=new System.Collections.Generic.List<object>();
+    foreach(ReleaseFile file in files.SelectedItems)list.Add(new{File=file.Name,Digest=file.SHA256,Size=file.Size});
+    string folder=TaskFolder();
+    if(folder==null)return;
+    enqueue.IsEnabled=save.IsEnabled=files.IsEnabled=version.IsEnabled=cancel.IsEnabled=false;
+    try{
+     var data=await Api(new{action="task-add",Origin=deviceOrigin,Owner=owner,Name=repo.Name,Tag=group.Tag,Session=reply.Session,Folder=folder,Items=list});
+     win.Close();Select("Tasks");ShowTasks(data);
+    }catch(Exception ex){
+     note.Text=ex.GetBaseException().Message;
+     enqueue.IsEnabled=files.IsEnabled=version.IsEnabled=cancel.IsEnabled=true;save.IsEnabled=files.SelectedItems.Count==1;
+    }
+   };
    save.Click+=async(s,e)=>{
     var file=files.SelectedItem as ReleaseFile;var group=version.SelectedItem as ReleaseGroup;
     if(file==null||group==null||running!=null)return;

@@ -25,12 +25,13 @@
     </StackPanel>
     <Button x:Name="ConnectionNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE968;" Margin="0,3,14,0"/><TextBlock>设备连接</TextBlock></StackPanel></Button>
     <Button x:Name="GitNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,3,14,0"/><TextBlock>Git 仓库</TextBlock></StackPanel></Button>
+    <Button x:Name="TasksNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" Margin="0,3,14,0"/><TextBlock>下载任务</TextBlock></StackPanel></Button>
     <Button x:Name="MapNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8AB;" Margin="0,3,14,0"/><TextBlock>HTTP 转发</TextBlock></StackPanel></Button>
     <Button x:Name="SettingsNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,14,0"/><TextBlock>偏好设置</TextBlock></StackPanel></Button>
    </StackPanel>
    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,16,24">
     <TextBlock Foreground="#566982" FontSize="12" x:Name="Listen"/>
-    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.2-1</TextBlock>
+    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.3</TextBlock>
    </StackPanel>
   </DockPanel>
   <Grid Grid.Column="1" Margin="30,24,30,18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -67,6 +68,21 @@
       <WrapPanel Margin="0,16,0,0"><Button x:Name="Clone" Style="{StaticResource action}" Content="克隆到本机"/><Button x:Name="Copy" Content="复制命令" Margin="10,0,0,0"/><Button x:Name="ReleaseFiles" Content="Release 附件" Margin="10,0,0,0" ToolTip="列出所选仓库的发布附件并校验后保存"/><Button x:Name="Folder" Content="打开目录" Margin="10,0,0,0" Visibility="Collapsed"/></WrapPanel>
       <ProgressBar x:Name="GitProgress" Height="5" Margin="0,14,0,3" Visibility="Collapsed" Foreground="#2865F6"/>
        <TextBlock x:Name="GitTip" Style="{StaticResource tip}" Text="选择一个父文件夹，助手会用 Git 创建项目同名子目录，仅设置该项目的远程地址。"/>
+     </StackPanel></Border>
+    </StackPanel>
+    <StackPanel x:Name="TasksPage" Visibility="Collapsed">
+     <Border Style="{StaticResource card}"><StackPanel>
+      <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="TaskCount" VerticalAlignment="Center" Foreground="#59636E"/><TextBlock Style="{StaticResource title}" Text="下载任务中心"/></DockPanel>
+      <TextBlock Style="{StaticResource tip}" x:Name="TaskHint" Text="在 Git 仓库中打开 Release 附件，多选后加入队列。"/>
+      <ListBox x:Name="Tasks" Height="124" DisplayMemberPath="Display" SelectedValuePath="ID" BorderBrush="#DEE6F1" Padding="5" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+      <ProgressBar x:Name="Progress" Margin="0,12,0,0" Height="5" Maximum="100" Foreground="#2865F6"/>
+      <TextBlock Style="{StaticResource tip}" x:Name="TaskInfo" MinHeight="44"/>
+      <WrapPanel><Button x:Name="ResumeTask" Content="继续" Style="{StaticResource action}" Margin="0,0,6,4"/><Button x:Name="PauseTask" Content="暂停" Margin="0,0,6,4"/><Button x:Name="CancelTask" Content="取消" Margin="0,0,6,4"/><Button x:Name="RetryTask" Content="另存重下" Margin="0,0,6,4"/><Button x:Name="ShowTask" Content="打开目录" Margin="0,0,6,4"/><Button x:Name="RemoveTask" Content="移除记录" Margin="0,0,0,4"/></WrapPanel>
+     </StackPanel></Border>
+     <Border Style="{StaticResource card}"><StackPanel>
+      <WrapPanel><TextBlock VerticalAlignment="Center" Text="同时下载"/><ComboBox x:Name="TaskLimit" Margin="10,0,18,0" Width="56" VerticalContentAlignment="Center" SelectedIndex="1"><ComboBoxItem>1</ComboBoxItem><ComboBoxItem>2</ComboBoxItem><ComboBoxItem>3</ComboBoxItem><ComboBoxItem>4</ComboBoxItem></ComboBox>
+       <CheckBox x:Name="TaskAuto" VerticalAlignment="Center" Content="重连后自动恢复未完成任务"/><Button x:Name="ApplyTasks" Margin="16,0,0,0" Content="应用"/></WrapPanel>
+      <DockPanel Margin="0,14,0,0"><Button x:Name="CleanTasks" Content="清理空闲缓存" DockPanel.Dock="Right"/><TextBlock x:Name="CacheInfo" VerticalAlignment="Center" Foreground="#59636E"/></DockPanel>
      </StackPanel></Border>
     </StackPanel>
     <StackPanel x:Name="MapPage" Visibility="Collapsed">

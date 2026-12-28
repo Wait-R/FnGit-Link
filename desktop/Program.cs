@@ -63,6 +63,11 @@ namespace FnGit {
   public string Display {get{return (Status??(Saved>0?"可续传 "+(Saved*100/Math.Max(1,Size))+"%":"待下载"))+"    ·    "+Name+"    ·    "+(Size/1048576.0).ToString("0.##")+" MiB";}}}
  public class Reply {
   public ReleaseGroup[] Releases;
+  public DownloadRow[] Tasks;
+  public string Session;
+  public long Cache;
+  public int Limit;
+  public bool Auto;
   public string Origin,Redirect,Mode,Key,uid,backend;
   public bool Online,Ready;
   public string Warning;
@@ -153,10 +158,10 @@ namespace FnGit {
    }
   }
   void Select(string k){
-   foreach(string item in new[]{"Connection","Git","Map","Settings"}){
+   foreach(string item in new[]{"Connection","Git","Tasks","Map","Settings"}){
     Visible(item+"Page",item==k);B(item+"Nav").Background=Color(k==item?"#EAF1FF":"#FFFFFF");B(item+"Nav").Foreground=Color(k==item?"#245BE4":"#495D77");
    }
-   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Map"?"HTTP 转发":"偏好设置";
+   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?"HTTP 转发":"偏好设置";
    Label("Message").Text="";
   }
   void Render(Reply s){
@@ -223,9 +228,11 @@ namespace FnGit {
    try{
     if(state.Online&&InForwards&&++refreshTicks%3==0)await RefreshLinks();
     else Render(await Api(new{action="status"}));
+    if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)await ReadTasks();
    }catch(Exception e){if(!quitting)Label("Message").Text=e.GetBaseException().Message;}
   }
   void Wire(){
+   WireTasks();
    B("ConnectionNav").Click+=(s,e)=>Select("Connection");
    B("SettingsNav").Click+=(s,e)=>{Select("Settings");StartupOptions(false);};
    Box("AppPath").Text=Assembly.GetExecutingAssembly().Location;
@@ -293,7 +300,8 @@ namespace FnGit {
       if(st.Online)throw new Exception("expected offline");
       if((await Api(new{action="validate",url="http://127.0.0.1:11021/app/fngitlink/"})).Origin!="http://127.0.0.1:11021")throw new Exception("validate failed");
       await EnvironmentForDevice();
-      foreach(var key in new[]{"Connection","Git","Map","Settings"}){
+      await ReadTasks();
+      foreach(var key in new[]{"Connection","Git","Tasks","Map","Settings"}){
        Select(key);main.Measure(new Size(914,650));main.Arrange(new Rect(0,0,914,650));main.UpdateLayout();
        RenderPreview(key);
       }
@@ -313,6 +321,7 @@ namespace FnGit {
    tray.DoubleClick+=(s,e)=>Show();tray.ContextMenu=new Forms.ContextMenu();
    tray.ContextMenu.MenuItems.Add("打开 Fn统一网关",(s,e)=>Show());
    tray.ContextMenu.MenuItems.Add("Git 仓库",async(s,e)=>{Show();Select("Git");if(state.Online)await Guard(Catalog);});
+   tray.ContextMenu.MenuItems.Add("下载任务",async(s,e)=>{Show();Select("Tasks");await Guard(ReadTasks);});
    tray.ContextMenu.MenuItems.Add("HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
    tray.ContextMenu.MenuItems.Add("退出助手",(s,e)=>Quit());
    if(File.Exists(profileFile)){

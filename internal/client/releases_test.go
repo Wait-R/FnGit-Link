@@ -57,7 +57,7 @@ func interruptReleaseDownload(t *testing.T) {
 	}
 }
 
-func newResumeFixture(t *testing.T, data []byte) (resumeFixture, func(string)) {
+func newResumeFixture(t *testing.T, data []byte, extra ...string) (resumeFixture, func(string)) {
 	t.Helper()
 	root := t.TempDir()
 	srv := httptest.NewServer(gateway.New(root))
@@ -95,6 +95,9 @@ func newResumeFixture(t *testing.T, data []byte) (resumeFixture, func(string)) {
 	must(t, repo.Close())
 	post("repository", strings.NewReader(`{"Name":"Resume","Action":"release","Tag":"v1"}`))
 	post("asset?name=Resume&tag=v1&file=sample.bin", bytes.NewReader(data))
+	for _, file := range extra {
+		post("asset?name=Resume&tag=v1&file="+file, bytes.NewReader(data))
+	}
 	return resumeFixture{
 		Origin: srv.URL, Addr: fmt.Sprintf("127.0.0.1:%d", freePort(t)),
 		Storage: t.TempDir(), Digest: fmt.Sprintf("%x", sha256.Sum256(data)),

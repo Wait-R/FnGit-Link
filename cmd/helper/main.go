@@ -52,6 +52,7 @@ func main() {
 	key := ""
 	if *desktop || (runtime.GOOS == "linux" && !*noOpen) {
 		key = rand.Text()
+		c.EnableDesktop()
 	}
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if key != "" && (r.URL.Path == "/" || (r.URL.Path == "/api" && r.Header.Get("X-FnGit-Desktop") != key)) {
@@ -95,7 +96,7 @@ func main() {
 			fmt.Println("Open the local URL above in a browser.")
 		}
 	} else {
-		fmt.Printf("Fn统一网关 0.4.2-1   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
+		fmt.Printf("Fn统一网关 0.4.3   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
 	}
 	if err = srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Println(err)

@@ -41,23 +41,28 @@ type Status struct {
 	Requests int64
 }
 type Client struct {
-	offer      string
-	waitUntil  time.Time
-	fwd        forwarding
-	addr       string
-	actions    sync.Mutex
-	downloadMu sync.Mutex
-	mu         sync.RWMutex
-	peer       *link.Socket
-	ticket     string
-	origin     string
-	mode       string
-	port       int
-	key        string
-	listener   *http.Server
-	live       context.Context
-	stopLive   context.CancelFunc
-	count      atomic.Int64
+	offer       string
+	waitUntil   time.Time
+	fwd         forwarding
+	addr        string
+	actions     sync.Mutex
+	downloadMu  sync.RWMutex
+	partsMu     sync.Mutex
+	activeParts map[string]bool
+	desktop     bool
+	queue       *downloadQueue
+	workers     sync.WaitGroup
+	mu          sync.RWMutex
+	peer        *link.Socket
+	ticket      string
+	origin      string
+	mode        string
+	port        int
+	key         string
+	listener    *http.Server
+	live        context.Context
+	stopLive    context.CancelFunc
+	count       atomic.Int64
 }
 
 func New(addr string) *Client { return &Client{addr: addr} }
@@ -157,12 +162,12 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var in struct {
-			Action, URL, Key, ID, Name, Target string
-			Owner, Tag, File, Digest, Origin   string
-			Enabled                            bool
-			Port                               int
+			taskRequest
+			Action, URL, Key, Target string
+			Enabled                  bool
+			Port                     int
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
 			return
 		}
@@ -173,6 +178,10 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c.actions.Lock()
 		defer c.actions.Unlock()
+		if c.desktop && strings.HasPrefix(in.Action, "task-") {
+			c.taskAPI(w, in.Action, in.taskRequest)
+			return
+		}
 		var redirect string
 		var err error
 		switch in.Action {
@@ -303,6 +312,7 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		if c.peer == s {
 			c.peer = nil
+			c.detachQueue()
 			c.clearForwardsLocked()
 			c.clearLocked()
 		}
@@ -328,6 +338,7 @@ func (c *Client) disconnect() {
 	c.mu.Lock()
 	s := c.peer
 	c.peer = nil
+	c.detachQueue()
 	c.ticket = ""
 	c.offer = ""
 	c.waitUntil = time.Time{}
@@ -339,7 +350,12 @@ func (c *Client) disconnect() {
 		go s.Close()
 	}
 }
-func (c *Client) Close() { c.actions.Lock(); defer c.actions.Unlock(); c.disconnect() }
+func (c *Client) Close() {
+	c.actions.Lock()
+	c.disconnect()
+	c.actions.Unlock()
+	c.workers.Wait()
+}
 func (c *Client) stop() {
 	c.mu.Lock()
 	s, key, mode := c.peer, c.key, c.mode

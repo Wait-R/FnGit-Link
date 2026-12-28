@@ -8,14 +8,14 @@ from pathlib import Path
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import webbrowser
 
 address = sys.argv[1]
 token = sys.stdin.readline().strip()
 local = "http://" + address
 root = tk.Tk()
-root.title("Fn统一网关   ·   0.4.2-1")
+root.title("Fn统一网关   ·   0.4.3")
 root.minsize(740, 565)
 root.geometry("834x635")
 style = ttk.Style()
@@ -40,7 +40,7 @@ def panel(title):
     tabs.add(box, text=title)
     return box
 
-device, git, relay, settings = [panel(n) for n in ("设备连接", "Git 仓库", "HTTP 转发", "偏好设置")]
+device, git, downloads, relay, settings = [panel(n) for n in ("设备连接", "Git 仓库", "下载任务", "HTTP 转发", "偏好设置")]
 message = tk.StringVar(value="本机服务  ·  " + address)
 ttk.Label(root, textvariable=message, wraplength=680).pack(anchor="w", padx=25, pady=(0, 15))
 jobs, results = queue.Queue(), queue.Queue()
@@ -336,7 +336,7 @@ def pick_release():
         item.pack(fill="x",pady=(0,6))
         return item
     tags=field("发布标签")
-    files=ttk.Treeview(box,columns=("name","size","status"),show="headings",height=5,selectmode="browse")
+    files=ttk.Treeview(box,columns=("name","size","status"),show="headings",height=5,selectmode="extended")
     for k,title,width in [("name","下载任务",285),("size","大小",105),("status","进度",135)]:
         files.heading(k,text=title)
         files.column(k,width=width,stretch=k=="name")
@@ -372,11 +372,26 @@ def pick_release():
     def get_index():
         try:
             data=asset_request(dict(params,action="release-files"),lambda r:json.loads(r.read(32<<20)))
+            params["Session"]=data.get("Session","")
             events.put(("list",data["Releases"]))
         except Exception as ex:
             events.put(("error",str(ex)))
+    def enqueue():
+        if loading or not files.selection():
+            return
+        group=rows[tags.current()]
+        items=[group["Files"][int(i)] for i in files.selection()]
+        folder=filedialog.askdirectory(parent=win,mustexist=True,title="选择保存目录，已有文件不会被覆盖")
+        if folder:
+            task_action("task-add",**params,Tag=group["Tag"],Folder=folder,
+                        Items=[dict(File=f["Name"],Size=f["Size"],Digest=f["SHA256"]) for f in items])
+            win.destroy()
+            tabs.select(downloads)
     def start():
         nonlocal loading
+        if len(files.selection())!=1:
+            feedback.set("多选附件请使用「加入下载队列」。")
+            return
         row=rows[tags.current()]
         item=row["Files"][selected_index()]
         if "/" in item["Name"] or item["Name"] in (".",".."):
@@ -417,6 +432,7 @@ def pick_release():
         else:
             win.destroy()
     actions=line(box)
+    button(actions,"加入下载队列",enqueue)
     download=button(actions,"下载并校验",start,True)
     download.configure(state="disabled")
     cancel=button(actions,"关闭",close)
@@ -463,6 +479,93 @@ def pick_release():
     threading.Thread(target=get_index,daemon=True).start()
 
 button(actions,"Release 附件",pick_release)
+
+# 任务由本机引擎调度。即使正在刷新状态也要接收用户的操作。
+def task_action(action, **args):
+    global busy
+    busy=True
+    jobs.put((action,args))
+
+task_hint=tk.StringVar(value="在 Git 仓库中打开 Release 附件，按 Ctrl 或 Shift 多选后加入队列。")
+ttk.Label(downloads,textvariable=task_hint).pack(anchor="w",pady=(0,8))
+table=ttk.Treeview(downloads,columns=("file","state","done","speed","eta"),show="headings",height=6,selectmode="browse")
+for col,title,width in [("file","附件",210),("state","状态",80),("done","进度",75),("speed","平均速度",110),("eta","预计剩余",90)]:
+    table.heading(col,text=title)
+    table.column(col,width=width,stretch=col=="file")
+table.pack(fill="both",expand=True)
+task_data={}
+detail=tk.StringVar()
+ttk.Label(downloads,textvariable=detail,wraplength=630).pack(anchor="w",pady=6)
+
+def current_task():
+    return task_data.get(table.focus())
+
+def task_detail(*_):
+    row=current_task()
+    detail.set(("%s / %s  ·  %.2f / %.2f MiB  %s\n%s"%(row["Name"],row["Tag"],row["Done"]/1048576,row["Size"]/1048576,row["Problem"],row["Path"])) if row else "选择任务查看进度与保存位置。")
+
+def change_task(action):
+    row=current_task()
+    if not row:
+        message.set("请先选择任务")
+        return
+    if action=="folder":
+        webbrowser.open(Path(row["Path"]).parent.as_uri())
+        return
+    folder=""
+    if action=="retry":
+        folder=filedialog.askdirectory(mustexist=True,title="重新下载到其他目录")
+        if not folder:
+            return
+        action="resume"
+    task_action("task-"+action,ID=row["ID"],Folder=folder)
+
+def clean_tasks():
+    if messagebox.askyesno("清理缓存","清理本端口所有账号的空闲分片？暂停的任务可能需要重新下载，已保存文件不受影响。",default="no"):
+        task_action("task-clean")
+
+table.bind("<<TreeviewSelect>>",task_detail)
+task_buttons=line(downloads)
+for label,op in [("继续","resume"),("暂停","pause"),("取消","cancel"),("另存重下","retry"),("打开目录","folder"),("移除记录","remove")]:
+    button(task_buttons,label,lambda op=op:change_task(op),op=="resume")
+options=line(downloads)
+ttk.Label(options,text="同时下载").pack(side="left")
+limit=ttk.Combobox(options,width=3,state="readonly",values=(1,2,3,4))
+limit.set("2")
+limit.pack(side="left",padx=10)
+auto=tk.BooleanVar()
+ttk.Checkbutton(options,text="重连后自动恢复未完成任务",variable=auto).pack(side="left",padx=10)
+button(options,"应用",lambda:task_action("task-settings",Limit=int(limit.get()),Auto=auto.get()))
+cache_line=line(downloads)
+cache=tk.StringVar()
+ttk.Label(cache_line,textvariable=cache).pack(side="left",padx=(0,16))
+button(cache_line,"清理空闲缓存",clean_tasks)
+last_options=None
+
+def show_tasks(data):
+    global last_options
+    rows=data.get("Tasks") or []
+    task_hint.set("下载任务中心  ·  共 %d 项，保存前校验 SHA-256"%len(rows) if data["Limit"] else "请先连接原设备与账号，再查看下载记录。")
+    cache.set("本端口所有账号缓存  %.2f MiB"%(data["Cache"]/1048576))
+    prefs=data["Limit"],data["Auto"]
+    if last_options!=prefs:
+        last_options=prefs
+        limit.set(str(data["Limit"] or 2))
+        auto.set(data["Auto"])
+    task_data.clear()
+    for row in rows:
+        k=row["ID"]
+        task_data[k]=row
+        if not table.exists(k):
+            table.insert("","end",iid=k)
+        pct=100 if row["State"]=="已完成" else 100*row["Done"]/max(1,row["Size"])
+        table.item(k,values=(row["File"],row["State"],"%.1f%%"%pct,"%.2f MiB/s"%(row["Speed"]/1048576) if row["Speed"] else "—","%d 秒"%row["Seconds"] if row["Speed"] else "—"))
+    for k in table.get_children():
+        if k not in task_data:
+            table.delete(k)
+    task_detail()
+
+tabs.bind("<<NotebookTabChanged>>",lambda *_:task_action("task-list") if tabs.select()==str(downloads) else None)
 explain(git, "将命令粘贴到项目父目录的终端中执行。首次克隆后，可以在 VS Code 中打开项目目录。")
 
 ttk.Label(relay,text="本机 HTTP 地址或端口                              服务名称（可选）").pack(anchor="w")
@@ -561,6 +664,11 @@ def handle(action, data, error):
             catalog("", [])
             message.set("未获得仓库列表，请检查连接后刷新。")
         return
+    if action.startswith("task-"):
+        show_tasks(data)
+        if action!="task-list":
+            message.set("下载任务已更新")
+        return
     if action not in ("status", "forward-list"):
         message.set("本机服务  ·  " + address)
     if action == "catalog":
@@ -597,14 +705,18 @@ def handle(action, data, error):
 def poll():
     global busy
     if not results.empty():
-        busy = False
+        busy = not jobs.empty() or not results.empty()
         handle(*results.get())
     root.after(90,poll)
 ticks = 0
 def tick():
     global ticks
     ticks += 1
-    act("forward-list" if ticks%3 == 0 and tabs.select() == str(relay) and current.get("Online") else "status")
+    if tabs.select()==str(downloads) and not busy:
+        task_action("task-list")
+        task_action("status")
+    else:
+        act("forward-list" if ticks%3 == 0 and tabs.select() == str(relay) and current.get("Online") else "status")
     root.after(2400,tick)
 if minimized:
     root.iconify()

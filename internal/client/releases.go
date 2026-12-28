@@ -30,7 +30,25 @@ func usablePart(st os.FileInfo) bool {
 	return st.Mode().IsRegular() && st.Size() > 0 && st.Size() < 2<<30 && time.Since(st.ModTime()) <= 24*time.Hour
 }
 
-func openPart(path string) (*os.File, int64) {
+func (c *Client) beginPart(path string) (*os.File, int64, bool) {
+	c.partsMu.Lock()
+	defer c.partsMu.Unlock()
+	if c.activeParts[path] {
+		return nil, 0, false
+	}
+	if c.activeParts == nil {
+		c.activeParts = map[string]bool{}
+	}
+	f, n := c.openPart(path)
+	c.activeParts[path] = true
+	return f, n, true
+}
+func (c *Client) endPart(path string) {
+	c.partsMu.Lock()
+	delete(c.activeParts, path)
+	c.partsMu.Unlock()
+}
+func (c *Client) openPart(path string) (*os.File, int64) {
 	folder := filepath.Dir(path)
 	if os.MkdirAll(folder, 0700) != nil {
 		return nil, 0
@@ -45,7 +63,7 @@ func openPart(path string) (*os.File, int64) {
 		if e != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		if !usablePart(st) {
+		if !usablePart(st) && !c.activeParts[filepath.Join(folder, f.Name())] {
 			_ = os.Remove(filepath.Join(folder, f.Name()))
 		} else {
 			pending++
@@ -74,6 +92,10 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	peer, device, storage := c.peer, c.origin, c.fwd.storage
 	c.mu.RUnlock()
 	fail := func(n int, msg string) { http.Error(w, msg, n) }
+	if sink, ok := w.(*taskSink); ok && sink.peer != peer {
+		fail(409, "连接已变化")
+		return
+	}
 	if device == "" || origin != device {
 		fail(409, "飞牛连接已变化，请重新选择仓库")
 		return
@@ -108,13 +130,16 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	var offset int64
 	var clear bool
 	if download && storage != "" {
-		if !c.downloadMu.TryLock() {
+		c.downloadMu.RLock()
+		defer c.downloadMu.RUnlock()
+		path := releasePart(storage, device, owner, name, tag, file, digest)
+		var ok bool
+		part, offset, ok = c.beginPart(path)
+		if !ok {
 			fail(409, "请等待当前附件传输完成")
 			return
 		}
-		defer c.downloadMu.Unlock()
-		path := releasePart(storage, device, owner, name, tag, file, digest)
-		part, offset = openPart(path)
+		defer c.endPart(path)
 		if part != nil {
 			defer func() {
 				part.Close()
@@ -158,6 +183,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	if !download {
 		w.Header().Set("Content-Type", "application/json")
 		var list struct {
+			Session  string
 			Releases []struct {
 				Tag   string
 				Files []struct {
@@ -170,6 +196,12 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 			fail(502, "附件列表无效")
 			return
 		}
+		list.Session = ""
+		c.actions.Lock()
+		if c.queue != nil && c.queue.peer == peer {
+			list.Session = c.queue.session
+		}
+		c.actions.Unlock()
 		if storage != "" {
 			for _, release := range list.Releases {
 				for i := range release.Files {
