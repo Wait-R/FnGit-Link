@@ -1,0 +1,125 @@
+# FnGit Link 开发交接 · 0.4.2-1
+
+**从这里开始**　在新电脑上克隆 [Wait-R/FnGit-Link](https://github.com/Wait-R/FnGit-Link) 的 `main`，核对源码基线，先跑本机回归。开发本项目不需要启动「Fn统一网关」、登录 NAS 或配置 GitHub 同步密钥。
+
+本次交接对应的应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。飞牛端和助手版本均为 **0.4.2-1 局域网测试版**。下一版版本号待定。
+
+## 1. 新电脑上的第一轮检查
+
+在准备放项目的父目录打开 PowerShell 7。Git 需要支持 SHA-256 仓库。若同名目录已存在，请换一个空目录克隆，先保留原有改动。
+
+```powershell
+git clone --branch main https://github.com/Wait-R/FnGit-Link.git
+Set-Location -LiteralPath ./FnGit-Link
+git status -sb
+git remote get-url origin
+git rev-parse --show-object-format
+git log -2 --oneline
+git merge-base --is-ancestor 27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8 HEAD
+if ($LASTEXITCODE -ne 0) { throw '请核对远端、分支和克隆历史' }
+```
+
+预期 `main` 跟踪 `origin/main`，工作区干净，对象格式为 `sha256`。原电脑的开发目录名是 `FnGit`，默认克隆目录名为 `FnGit-Link`，都可以使用。已有完整克隆时先检查 `git status -sb` 和远端，确认干净后用 `git pull --ff-only` 更新。遇到分歧先检查提交历史，保留两端改动。
+
+### 依赖
+
+| 做什么 | 所需环境 |
+| --- | --- |
+| 编译及回归 | [Go](https://go.dev/dl/) 1.26.12，见 `go.mod`。使用 [Git](https://git-scm.com/downloads)、[Git LFS](https://git-lfs.com/) 和 [Node.js](https://nodejs.org/) 24+。交接机使用 Git for Windows 2.51.0、Git LFS 3.7.0、Node 24.20.0 |
+| 构建整套安装包 | Windows x64、PowerShell 7.3+、.NET Framework 4.8 的 64 位编译器和 WPF 程序集、飞牛官方 `fnpack.exe` |
+| 构建 Windows 界面 | [Microsoft.Web.WebView2 SDK 1.0.2903.40](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40)，脚本检查三个 DLL 的版本。运行程序还需要 WebView2 Runtime |
+| 使用 Linux 助手 | x86-64 图形桌面、Python 3、Tk、浏览器、Git。实际 Linux 桌面验收待做 |
+
+Windows 上尽量使用 Git for Windows 的默认安装目录。服务端测试会检查 `%ProgramFiles%\Git\cmd\git.exe`。Linux 检查 `/usr/bin/git`、`/bin/git` 和 `/usr/local/bin/git`。单凭终端能运行 Git 无法确定服务端选中了系统 Git。
+
+### 本机回归
+
+在仓库根目录执行。首次下载 Go 依赖需要可访问的模块源或完整的本地模块缓存。Web 页面由 Go 嵌入，前端无需运行 npm 安装。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+go version
+git --version
+git lfs version
+node --version
+go mod download
+go mod verify
+node --check internal/gateway/workspace.js
+go vet ./...
+go test ./... -count=1 -timeout 9m -v
+git status -sb
+```
+
+基线有 25 个顶层 Go 测试。核对输出中的 `SKIP`，特别是网页脚本、Git LFS 和系统 Git 能力。Windows 默认不会编译 Linux 专用的 `cmd/nas`，可另开 PowerShell 窗口运行下面的检查，关闭该窗口后再做 Windows 测试。
+
+```powershell
+$env:GOOS = 'linux'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+go vet ./cmd/nas
+```
+
+改动传输或并发逻辑时补跑以下两组。在本机目标平台执行，Windows 的竞态检测需要可用的 C 编译器和 CGO。
+
+```powershell
+go test -race ./... -count=1 -timeout 9m
+$env:FNGIT_LARGE = '1'
+try {
+    go test ./... -count=1 -timeout 9m -v
+} finally {
+    Remove-Item Env:FNGIT_LARGE -ErrorAction SilentlyContinue
+}
+```
+
+## 2. 从哪里改
+
+| 需求 | 代码和测试入口 |
+| --- | --- |
+| fnOS 应用启动、数据位置和迁移 | `package/manifest`、`package/cmd/main`、`cmd/nas/main.go`、`internal/gateway/location.go` 和 `location_test.go` |
+| 仓库主页、Issue、PR、差异、主题和右栏 | `internal/gateway/workspace.{go,js,css}`、`gateway.html`、`browse.go`、`sidebar.go`、`tickets.go`。脚本集成测试见 `internal/client/pages_test.go` |
+| Git HTTP、权限、分支保护和并发 | `internal/gateway/{smartgit,access,gitops,locks}.go`、`internal/client/{compat,features}_test.go`、`internal/gateway/locks_test.go` |
+| GitHub 同步、分类、审查及冲突 | `internal/gateway/github.go`、`sync*.go`。先跑 `TestTwoWaySync`、`TestMetadataConflictAndReviews` 和 `TestLFSCloudFixture` |
+| LFS、Release 分片、助手下载 | `internal/gateway/{objects,transfers,downloads}.go`、`internal/client/releases.go`、`desktop/Devices.cs`、`cmd/helper/linux.py` |
+| 登录、配对与 HTTP 转发 | `cmd/helper/main.go`、`internal/link/`、`internal/client/{client,forwards}.go`、`internal/gateway/{bridge,forwards}.go`。测试见 `TestPageScripts` 和 `TestFixedForwards` |
+| Windows 托盘、偏好设置和品牌 | `desktop/Main.xaml`、`desktop/{Program,Devices,Forwards}.cs`、`cmd/icon/main.go`。Linux 使用 `cmd/helper/linux.py` |
+
+**请求路径**　Git 或 VS Code 通过仓库级 `insteadOf` 把固定地址映射到助手的 `127.0.0.1:19540`，助手通过已登录的飞牛连接转发到应用。NAS 入口为 `/app/fngitlink/`，服务端通过 Unix socket 接入飞牛网关。首次克隆 NAS 项目使用助手的完整命令。用 `git config --get remote.origin.url` 查看原始地址，用 `git remote get-url origin` 查看实际路由。本文第一节克隆 GitHub 源码直接使用 GitHub 的 URL。
+
+**数据与身份**　应用默认数据根为 `$TRIM_PKGVAR/probes`，可由管理员计划迁移。助手连接配置和下载缓存保存在各电脑上。换电脑开发只需克隆源码，重新登录所需服务即可。不要复制旧电脑的浏览器会话、凭据、生产数据目录或同步密钥。开发和测试用临时目录，避免把正式 NAS 数据挂给本机服务。
+
+## 3. 打包与版本管理
+
+仅在需要新安装包时执行。使用干净的 Windows 工作目录，在项目根目录启动 PowerShell 7，把以下两个示例路径改为本机实际路径。对于解压的 NuGet 包，SDK 根目录应包含 `lib/net462` 和 `runtimes/win-x64/native`。也可用同时包含两个托管 DLL 和一个 x64 Loader DLL 的目录。
+
+```powershell
+$env:FNGIT_WEBVIEW_SDK = 'C:\tools\Microsoft.Web.WebView2.1.0.2903.40'
+pwsh -NoProfile -File ./build.ps1 -Fnpack 'C:\tools\fnpack.exe'
+if ($LASTEXITCODE -ne 0) { throw '构建失败，停止打包' }
+pwsh -NoProfile -File ./bundle.ps1
+if ($LASTEXITCODE -ne 0) { throw '归档失败' }
+Get-Content -LiteralPath ./dist/SHA256SUMS.txt
+```
+
+使用独立的 `pwsh` 进程可避免 `build.ps1` 切换到 Linux 交叉编译环境后影响本机测试。流程会生成 Windows 单文件、Linux 助手，并将两者嵌入 x86 FPK。归档脚本生成离线 ZIP、源码 ZIP 和校验清单。归档前检查 `docs/` 等打包目录中没有本机私有资料。`.tools/`、`build/`、`dist/` 均不随 Git 克隆，旧电脑临时自动化脚本和截图也不在源码内。
+
+升级版本时先运行 `git grep -n -F '0.4.2-1' -- package cmd desktop internal README.md`，同步更新 manifest、两端界面、控制台和网页版本。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
+
+## 4. 目前验证到哪里
+
+| 范围 | 已有证据及限制 |
+| --- | --- |
+| 飞牛局域网 | 0.4.2-1 已原地升级。一个真实 NAS 身份，独立测试仓库只读 clone、fetch、fsck、LFS 拉取及校验、110 MiB Release 附件中断重试通过。原有数据未迁移 |
+| 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。另用两个独立测试进程验证 110 MiB 附件缓存恢复，临时脚本未入库。桌面任务需重新选择同一附件，未实现全局自动恢复队列 |
+| GitHub 同步 | 可选范围、约五分钟轮询、无冲突分歧自动合并、冲突页。已有里程碑按编号关联。导入审查摘要，发出署名 COMMENT，不代批、不复制逐行审查。新机器克隆源码无需开启同步 |
+| Git 兼容性 | 首选系统 Git。默认分支保护需要系统 Git，开启后会阻止直推及自动同步写入该分支，PR 需要另一位有写权限的成员审批。部分克隆、原子推送等能力依赖后端。SSH 和 LFS 文件锁尚未覆盖 |
+
+## 5. 下一轮工作顺序
+
+1. **先复现基线。** 记录 Git 提交、操作系统、工具版本和跳过的测试。适合先将跨进程附件续传整理成可重复的回归测试，核对缓存偏移量、最终 SHA-256、撤权拒绝和成功后清理。
+2. **局域网协作。** 由设备所有者自行创建并登录第二个受限 NAS 账号。只用独立测试库，核对只读、讨论、写入、撤权、禁止直推、禁止自批及新提交使审批失效。两个使用同一身份的助手无法覆盖此项。
+3. **等待明确开启外网验收。** 当前验收范围限局域网。获准后按 [外网测试指南](0.4.2-外网测试指南.md) 从热点下登录、只读克隆开始，再逐步验证推拉、LFS、附件、重连和两端 HTTP 流式响应。只走 FN Connect。
+4. **另行验证真实 GitHub 同步。** 使用独立私有测试库和最小范围的凭据。先验证单向变化和回环去重，再测分歧、冲突、分类和审查。不得将本源码库或生产仓库作为同步实验目标。
+5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
+
+继续阅读 [使用说明](0.4.2-使用说明.md)、[验收记录](0.4.2-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。
