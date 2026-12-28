@@ -43,9 +43,15 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 func local(t *testing.T) (*Client, string) {
-	srv := httptest.NewUnstartedServer(nil)
-	c := New(srv.Listener.Addr().String())
-	srv.Config.Handler = c
+	return localAt(t, "127.0.0.1:0", "")
+}
+func localAt(t *testing.T, addr, storage string) (*Client, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", addr)
+	must(t, err)
+	c := New(ln.Addr().String())
+	c.SetStorage(storage)
+	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: c}}
 	srv.Start()
 	t.Cleanup(func() { c.Close(); srv.Close() })
 	return c, srv.URL
@@ -56,9 +62,12 @@ func pair(t *testing.T, srv *httptest.Server, uid string) (*Client, string) {
 }
 func pairWithStorage(t *testing.T, srv *httptest.Server, uid, storage string) (*Client, string) {
 	t.Helper()
-	c, base := local(t)
-	c.SetStorage(storage)
-	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", srv.URL, link.Base)
+	return pairAt(t, srv.URL, uid, storage, "127.0.0.1:0")
+}
+func pairAt(t *testing.T, origin, uid, storage, addr string) (*Client, string) {
+	t.Helper()
+	c, base := localAt(t, addr, storage)
+	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", origin, link.Base)
 	req, e := http.NewRequest("POST", base+"/api", strings.NewReader(payload))
 	must(t, e)
 	req.Header.Set("Origin", base)
@@ -88,18 +97,18 @@ func pairWithStorage(t *testing.T, srv *httptest.Server, uid, storage string) (*
 		t.Cleanup(func() { ws.CloseNow() })
 		return ws
 	}
-	open, err := http.NewRequest("POST", srv.URL+link.Base+"/bridge/ticket", nil)
+	open, err := http.NewRequest("POST", origin+link.Base+"/bridge/ticket", nil)
 	must(t, err)
-	open.Header.Set("Origin", srv.URL)
-	open.Header.Set("X-FnGit-Origin", srv.URL)
+	open.Header.Set("Origin", origin)
+	open.Header.Set("X-FnGit-Origin", origin)
 	open.Header.Set("X-Trim-Userid", uid)
 	info, err := http.DefaultClient.Do(open)
 	must(t, err)
 	defer info.Body.Close()
 	var token struct{ ID string }
 	must(t, json.NewDecoder(info.Body).Decode(&token))
-	a := dial(srv.URL+link.Base+"/link", http.Header{"Origin": {srv.URL}, "X-Trim-Userid": {uid}}, "fngit-v1", token.ID)
-	b := dial(base+"/pair", http.Header{"Origin": {srv.URL}})
+	a := dial(origin+link.Base+"/link", http.Header{"Origin": {origin}, "X-Trim-Userid": {uid}}, "fngit-v1", token.ID)
+	b := dial(base+"/pair", http.Header{"Origin": {origin}})
 	must(t, b.Write(ctx, websocket.MessageText, []byte(ticket)))
 	relay := func(src, dst *websocket.Conn) {
 		defer dst.CloseNow()

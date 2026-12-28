@@ -51,7 +51,7 @@ go test ./... -count=1 -timeout 9m -v
 git status -sb
 ```
 
-基线有 25 个顶层 Go 测试。核对输出中的 `SKIP`，特别是网页脚本、Git LFS 和系统 Git 能力。Windows 默认不会编译 Linux 专用的 `cmd/nas`，可另开 PowerShell 窗口运行下面的检查，关闭该窗口后再做 Windows 测试。
+`858be2e` 有 25 个顶层 Go 测试，加入跨进程附件续传回归后共 26 个。核对输出中的 `SKIP`，特别是网页脚本、Git LFS 和系统 Git 能力。Windows 默认不会编译 Linux 专用的 `cmd/nas`，可另开 PowerShell 窗口运行下面的检查，关闭该窗口后再做 Windows 测试。
 
 ```powershell
 $env:GOOS = 'linux'
@@ -72,6 +72,16 @@ try {
 }
 ```
 
+### 单独复查助手重启后的附件续传
+
+在仓库根目录执行以下命令。默认使用 4 MiB 随机附件，设置 `FNGIT_LARGE=1` 时使用 110 MiB。完整回归也会运行这一项。
+
+```powershell
+go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v -timeout 2m
+```
+
+测试在临时目录创建独立仓库，通过本机回环地址模拟 NAS 和两个 UID。子进程在接收端中断下载并退出。父进程核对磁盘缓存后，用同一端口和缓存目录启动新的助手实例。撤权期间列表和下载均应返回 404。恢复只读权限后，任务中的 `Saved` 和下载响应的 `X-FnGit-Resumed` 都应等于缓存字节数。最后核对完整长度、SHA-256、缓存文件清理和任务进度归零。中断位置随实际读写分块变化，不要硬编码偏移量。
+
 ## 2. 从哪里改
 
 | 需求 | 代码和测试入口 |
@@ -80,7 +90,7 @@ try {
 | 仓库主页、Issue、PR、差异、主题和右栏 | `internal/gateway/workspace.{go,js,css}`、`gateway.html`、`browse.go`、`sidebar.go`、`tickets.go`。脚本集成测试见 `internal/client/pages_test.go` |
 | Git HTTP、权限、分支保护和并发 | `internal/gateway/{smartgit,access,gitops,locks}.go`、`internal/client/{compat,features}_test.go`、`internal/gateway/locks_test.go` |
 | GitHub 同步、分类、审查及冲突 | `internal/gateway/github.go`、`sync*.go`。先跑 `TestTwoWaySync`、`TestMetadataConflictAndReviews` 和 `TestLFSCloudFixture` |
-| LFS、Release 分片、助手下载 | `internal/gateway/{objects,transfers,downloads}.go`、`internal/client/releases.go`、`desktop/Devices.cs`、`cmd/helper/linux.py` |
+| LFS、Release 分片、助手下载 | `internal/gateway/{objects,transfers,downloads}.go`、`internal/client/releases.go`、`internal/client/releases_test.go`、`desktop/Devices.cs`、`cmd/helper/linux.py` |
 | 登录、配对与 HTTP 转发 | `cmd/helper/main.go`、`internal/link/`、`internal/client/{client,forwards}.go`、`internal/gateway/{bridge,forwards}.go`。测试见 `TestPageScripts` 和 `TestFixedForwards` |
 | Windows 托盘、偏好设置和品牌 | `desktop/Main.xaml`、`desktop/{Program,Devices,Forwards}.cs`、`cmd/icon/main.go`。Linux 使用 `cmd/helper/linux.py` |
 
@@ -110,13 +120,13 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 | 范围 | 已有证据及限制 |
 | --- | --- |
 | 飞牛局域网 | 0.4.2-1 已原地升级。一个真实 NAS 身份，独立测试仓库只读 clone、fetch、fsck、LFS 拉取及校验、110 MiB Release 附件中断重试通过。原有数据未迁移 |
-| 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。另用两个独立测试进程验证 110 MiB 附件缓存恢复，临时脚本未入库。桌面任务需重新选择同一附件，未实现全局自动恢复队列 |
+| 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。跨进程附件续传已纳入 Go 回归，结果见[验收记录](0.4.2-验收记录.md)。桌面任务需重新选择同一附件，未实现全局自动恢复队列 |
 | GitHub 同步 | 可选范围、约五分钟轮询、无冲突分歧自动合并、冲突页。已有里程碑按编号关联。导入审查摘要，发出署名 COMMENT，不代批、不复制逐行审查。新机器克隆源码无需开启同步 |
 | Git 兼容性 | 首选系统 Git。默认分支保护需要系统 Git，开启后会阻止直推及自动同步写入该分支，PR 需要另一位有写权限的成员审批。部分克隆、原子推送等能力依赖后端。SSH 和 LFS 文件锁尚未覆盖 |
 
 ## 5. 下一轮工作顺序
 
-1. **先复现基线。** 记录 Git 提交、操作系统、工具版本和跳过的测试。适合先将跨进程附件续传整理成可重复的回归测试，核对缓存偏移量、最终 SHA-256、撤权拒绝和成功后清理。
+1. **本机回归。** 新环境先执行第一节的检查。后续可在临时目录补测下载缓存过期、缓存数量达到上限、同名附件更换内容后的处理。保留跨进程验证，避免只用预写缓存覆盖续传路径。
 2. **局域网协作。** 由设备所有者自行创建并登录第二个受限 NAS 账号。只用独立测试库，核对只读、讨论、写入、撤权、禁止直推、禁止自批及新提交使审批失效。两个使用同一身份的助手无法覆盖此项。
 3. **等待明确开启外网验收。** 当前验收范围限局域网。获准后按 [外网测试指南](0.4.2-外网测试指南.md) 从热点下登录、只读克隆开始，再逐步验证推拉、LFS、附件、重连和两端 HTTP 流式响应。只走 FN Connect。
 4. **另行验证真实 GitHub 同步。** 使用独立私有测试库和最小范围的凭据。先验证单向变化和回环去重，再测分歧、冲突、分类和审查。不得将本源码库或生产仓库作为同步实验目标。
