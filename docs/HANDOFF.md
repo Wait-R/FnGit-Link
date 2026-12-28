@@ -2,9 +2,13 @@
 
 **从这里开始**　在新电脑上克隆 [Wait-R/FnGit-Link](https://github.com/Wait-R/FnGit-Link) 的 `main`，核对源码基线，先跑本机回归。开发本项目不需要启动「Fn统一网关」、登录 NAS 或配置 GitHub 同步密钥。
 
-0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 `e2dcca1` 之后的 0.4.4。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.3-使用说明.md)和[验收记录](0.4.3-验收记录.md)。
+0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 `e2dcca1` 之后的 0.4.4。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。
 
 ### 0.4.4 变更
+
+- 真实外网已测飞牛 0.4.3 与 0.4.4 Windows 双实例、本机上限、服务监测和静默流。新 FPK 仅本机构建。用户确认并保留数据升级后，再验证全站共享上限、设备列表及跨物理网络场景。
+
+- `internal/gateway/forwards.go` 按已验证的 UID 统计在线连接。`internal/client/devices.go` 按账号保存别名与监测开关，列表刷新调度检测。`TestGatewayDevices` 和 `TestMonitorAccountChange` 覆盖隔离和失效。
 
 - `internal/link/stream.go` 仅在提供端处理 SSE 空闲保活。保持双缓冲有界，取消下游时要解除阻塞的读写。使用 `go test -race ./internal/... -run 'Test(Event|StreamCancel|ForwardHTTP)'` 复测。
 
@@ -115,7 +119,7 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 - `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。另用 `python -B cmd/helper/testdata/linux_queue_test.py -v` 测试状态轮询、并发排队和连续连接。两组都无需 Tk 窗口。
 - `go test ./internal/client -run '^TestConcurrentTransfers$' -count=1 -v -timeout 3m` 在同一助手连接上同时验证 Git、LFS、Release 和 HTTP 流式转发。默认附件和 LFS 对象各 8 MiB，6 路 SSE 与 48 个短请求。设置 `FNGIT_LARGE=1` 后两份文件各 110 MiB，12 路 SSE 与 96 个短请求。
 
-以下用例包含在 Go 完整回归中，0.4.3-1 共 41 个顶层测试。Python 的 8 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
+以下用例包含在 Go 完整回归中，0.4.4 共 51 个顶层测试。Python 的 8 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./internal/client -run '^Test(ConcurrentTransfers|ReleaseCache|ReleaseDisconnect|ReleaseWeakNetwork)$' -shuffle=on -count=10 -timeout 3m -v
@@ -160,7 +164,7 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 | --- | --- |
 | 飞牛局域网 | 0.4.2-1 已原地升级。一个真实 NAS 身份，独立测试仓库只读 clone、fetch、fsck、LFS 拉取及校验、110 MiB Release 附件中断重试通过。原有数据未迁移 |
 | 本机隔离环境 | 普通 Git 105 MiB 推送、LFS 和附件、并发、脚本、分支保护、模拟双用户及模拟 GitHub 已测。跨进程续传、任务队列、诊断和同步恢复结果见[验收记录](0.4.3-验收记录.md) |
-| 真实 FN Connect | Windows 0.4.3 开发版配合飞牛 0.4.2-1，固定地址、独立分支小文件推送验证和 110 MiB LFS 下载通过。设备所有者已升级飞牛至 0.4.3，升级后完成独立仓库读取和 110 MiB Release 附件续传 |
+| 真实 FN Connect | Windows 0.4.3 开发版配合飞牛 0.4.2-1，固定地址、独立分支小文件推送验证和 110 MiB LFS 下载通过。设备所有者已升级飞牛至 0.4.3，升级后完成独立仓库读取和 110 MiB Release 附件续传。0.4.4 助手与飞牛 0.4.3 的限速对照和双实例实测见 [0.4.4 验收记录](0.4.4-验收记录.md) |
 | GitHub 同步 | 可选范围、约五分钟轮询、无冲突分歧自动合并、冲突页。已有里程碑按编号关联。导入审查摘要，发出署名 COMMENT，不代批、不复制逐行审查。新机器克隆源码无需开启同步 |
 | Git 兼容性 | 首选系统 Git。默认分支保护需要系统 Git，开启后会阻止直推及自动同步写入该分支，PR 需要另一位有写权限的成员审批。部分克隆、原子推送等能力依赖后端。SSH 和 LFS 文件锁尚未覆盖 |
 
@@ -172,4 +176,4 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 4. **另行验证真实 GitHub 同步。** 使用独立私有测试库和最小范围的凭据。先验证单向变化和回环去重，再测分歧、冲突、分类和审查。不得将本源码库或生产仓库作为同步实验目标。
 5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
 
-继续阅读 [使用说明](0.4.3-使用说明.md)、[验收记录](0.4.3-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。
+继续阅读 [使用说明](0.4.4-使用说明.md)、[验收记录](0.4.4-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。

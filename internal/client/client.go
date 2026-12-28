@@ -30,6 +30,8 @@ var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
 	Rate       int
+	DeviceName string
+	Devices    []link.Device
 	Generation uint64
 	Offer      string
 	Forwards   []Forward
@@ -173,6 +175,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			taskRequest
 			Action, URL, Key, Target string
+			Generation               uint64
 			Rate                     *int
 			Enabled, Models          bool
 			Port                     int
@@ -271,8 +274,13 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "disconnect":
 			c.disconnect()
+		case "device-name", "forward-watch", "watch-clear":
+			err = c.setDevice(r.Context(), in.Action, in.Name, in.ID, in.Enabled, in.Generation)
 		case "forward-add", "forward-toggle", "forward-delete", "forward-list":
 			err = c.changeForward(r.Context(), in.Action, in.ID, in.Name, in.Target, in.Enabled)
+			if err == nil && c.desktop && in.Action == "forward-list" {
+				c.checkServices()
+			}
 		case "stop":
 			c.stop()
 		case "publish", "use":

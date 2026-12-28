@@ -12,10 +12,23 @@ import (
 // are advertised to other desktops belonging to this NAS account.
 type Listing struct {
 	ID, Name string
+	Device   string `json:",omitempty"`
 }
+
+type Device struct {
+	Name, Transport string
+	Local           bool
+	Services        int
+}
+
+func ValidAlias(name string) bool {
+	return name == "" || ValidLabel(name) && utf8.RuneCountInString(name) <= 24
+}
+
 type Directory struct {
 	UID, Profile string
 	Services     []Listing
+	Devices      []Device
 }
 
 const MaxForwards = 64

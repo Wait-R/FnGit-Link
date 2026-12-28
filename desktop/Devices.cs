@@ -466,6 +466,13 @@ namespace FnGit {
     Render(await Api(new{action="forward-toggle",id=state.Forwards[1].ID,enabled=false}));
     Select("Map");
     if(testProbe){
+     Render(await Api(new{action="device-name",Name="工作站",Generation=state.Generation}));
+     if(state.Devices.Length!=1||state.Devices[0].Name!="工作站"||state.Devices[0].Services!=1)throw new Exception("设备列表异常");
+     Render(await Api(new{action="forward-watch",Generation=state.Generation,ID=state.Forwards[0].ID,Enabled=true}));
+     for(int i=0;i<40&&!(state.Forwards[0].Health??"").Contains("HTTP 204");i++){
+      await Task.Delay(100);Render(await Api(new{action="status"}));
+     }
+     if(!(state.Forwards[0].Health??"").Contains("HTTP 204"))throw new Exception("自动检测异常");
      await CheckService(state.Forwards[0],false);
      if(!probeReport.Contains("HTTP 204"))throw new Exception("HTTP 检测异常");
      await CheckService(state.Forwards[0],true);

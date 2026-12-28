@@ -33,6 +33,10 @@ func (c *Client) probeForward(ctx context.Context, id string, models bool) strin
 	if s == nil {
 		return "链接未发布或连接已断开，请刷新列表。"
 	}
+	return probeService(ctx, s, id, models)
+}
+
+func probeService(ctx context.Context, s *link.Socket, id string, models bool) string {
 	method, path := http.MethodHead, "/"
 	if models {
 		method, path = http.MethodGet, "/v1/models"

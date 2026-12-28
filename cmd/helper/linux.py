@@ -618,8 +618,8 @@ button(actions, "生成固定链接", add_link, True)
 target.bind("<Return>", add_link)
 label.bind("<Return>", add_link)
 button(actions, "刷新", lambda:act("forward-list"))
-rows = ttk.Treeview(relay, columns=("name","source","state","requests"), show="headings", height=6, selectmode="browse")
-for k, name, width in [("name","服务名称",200),("source","来源",180),("state","状态",100),("requests","本次请求",85)]:
+rows = ttk.Treeview(relay, columns=("name","source","state","requests"), show="headings", height=4, selectmode="browse")
+for k, name, width in [("name","服务名称",200),("source","来源",180),("state","状态",100),("requests","累计 / 活动",106)]:
     rows.heading(k, text=name)
     rows.column(k, minwidth=68, width=width)
 scroll = ttk.Scrollbar(relay, orient="vertical", command=rows.yview)
@@ -638,6 +638,8 @@ def select(*_):
     remove.configure(state="normal" if row.get("Local") else "disabled")
     for check in (check_http,check_models):
         check.configure(state="normal" if row.get("Online") else "disabled")
+    watch.configure(text="关闭监测" if row.get("Watching") else "开启监测",state="normal" if row.get("Online") or row.get("Watching") else "disabled")
+    monitor_text.set(row.get("Health") or "等待服务上线" if row.get("Watching") else "监测默认关闭，开启后在本页每分钟检查一次")
     if not row.get("Online") or row.get("ID")!=probe_id:
         probe_report.set("")
 scope=tk.StringVar(value="全部链接")
@@ -652,8 +654,8 @@ def update_links(links):
     rows.delete(*rows.get_children())
     for f in links:
         items[f["ID"]] = f
-        rows.insert("", "end", iid=f["ID"], values=(f["Name"], f["Target"] or "另一台电脑",
-            "已发布" if f["Online"] else "待恢复" if f["Enabled"] else "已暂停", f["Requests"] if f["Local"] else "—"))
+        rows.insert("", "end", iid=f["ID"], values=(f["Name"], f["Target"] or f.get("Device") or "另一台电脑",
+            "已发布" if f["Online"] else "待恢复" if f["Enabled"] else "已暂停", ("%d / %d"%(f["Requests"],f.get("Active",0))) if f["Local"] else "—"))
     if items:
         chosen = chosen if chosen in items else next(iter(items))
         rows.focus(chosen)
@@ -685,13 +687,49 @@ checks=ttk.Frame(relay)
 checks.pack(fill="x")
 check_http=button(checks,"检测 HTTP",lambda:check_link(False))
 check_models=button(checks,"检测模型",lambda:check_link(True))
-ttk.Label(checks,textvariable=probe_report,wraplength=400).pack(side="left",fill="x",expand=True)
+def toggle_watch():
+    row=selected()
+    if row:
+        task_action("forward-watch",Generation=current["Generation"],id=row["ID"],enabled=not row.get("Watching"))
+def devices():
+    win=tk.Toplevel(root)
+    win.title("网关设备")
+    win.transient(root)
+    area=ttk.Frame(win,padding=16)
+    area.pack(fill="both",expand=True)
+    online=current.get("Devices") or []
+    gen=current.get("Generation",0)
+    name=field(area,"本机名称（同一账号可见，留空使用临时名称）",current.get("DeviceName") or "")
+    def apply_name():
+        task_action("device-name",Name=name.get(),Generation=gen)
+        win.destroy()
+    controls=line(area)
+    save=button(controls,"保存名称",apply_name,True)
+    button(controls,"关闭全部监测",lambda:task_action("watch-clear",Generation=gen))
+    if not online:
+        name.configure(state="disabled")
+        save.configure(state="disabled")
+        explain(area,"登录飞牛 0.4.4 后可查看在线设备和设置名称。")
+    else:
+        view=ttk.Treeview(area,columns=("name","transport","count"),show="headings",height=6)
+        for key,title in (("name","在线设备"),("transport","连接"),("count","服务数")):
+            view.heading(key,text=title)
+            view.column(key,width=172 if key=="name" else 108)
+        for item in online:
+            view.insert("","end",values=(("本机 · " if item["Local"] else "")+item["Name"],"WebSocket" if item["Transport"]=="ws" else "HTTP 备用",item["Services"]))
+        view.pack(fill="both",expand=True)
+    win.grab_set()
+watch=button(checks,"开启监测",toggle_watch)
+button(checks,"网关设备",devices)
+monitor_text=tk.StringVar()
+ttk.Label(relay,textvariable=monitor_text,wraplength=630).pack(anchor="w",pady=(5,0))
+ttk.Label(relay,textvariable=probe_report,wraplength=630).pack(anchor="w")
 scope_box=ttk.Combobox(actions,values=("全部链接","本机提供","其他电脑","已暂停"),textvariable=scope,width=10,state="readonly")
 scope_box.pack(side="right")
 scope_box.bind("<<ComboboxSelected>>",lambda e:update_links(current.get("Forwards",[])))
 rows.bind("<<TreeviewSelect>>",select)
 select()
-explain(relay, "两端登录同一飞牛账号，保持助手运行。该端口的全部 HTTP 接口都会共享。模型客户端可用「复制 /v1」。")
+ttk.Label(relay,text="同一飞牛账号可访问此端口的全部接口。模型客户端可用「复制 /v1」。").pack(anchor="w")
 
 def catalog(uid, rows):
     names.clear()

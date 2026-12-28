@@ -5,10 +5,17 @@ using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace FnGit {
+ public class GatewayDevice {
+  public string Name, Transport;
+  public int Services;
+  public bool Local;
+ }
  public class Forward {
   public string ID, Name, Target, URL;
   public bool Enabled, Local, Online;
-  public long Requests;
+  public long Requests,Active;
+  public string Device,Health;
+  public bool Watching;
  }
  internal partial class Desktop {
   string forwardSnapshot,probeId,probeReport;
@@ -26,6 +33,22 @@ namespace FnGit {
    forwardSnapshot=null;
    RenderForwards(state);
   }
+  string savedDevice;
+  long deviceGeneration;
+  void ShowDevices(Reply s){
+   var list=s.Devices??new GatewayDevice[0];
+   var canName=s.Online&&s.Ready&&list.Length>0;
+   B("SaveDevice").IsEnabled=Box("DeviceName").IsEnabled=canName;
+   B("StopWatches").IsEnabled=s.Online&&s.Ready;
+   if(deviceGeneration!=s.Generation||savedDevice!=s.DeviceName||!s.Online){
+    Box("DeviceName").Text=s.DeviceName??"";
+    savedDevice=s.DeviceName;
+    deviceGeneration=s.Generation;
+   }
+   Find<Expander>("GatewayDevices").Header=canName?"网关设备   ·   "+list.Length+" 台在线":"网关设备   ·   监测设置";
+   Label("DeviceList").Text=!s.Online?"连接飞牛后查看设备":!canName?"飞牛 0.4.4 支持设备命名和在线列表。当前可使用逐链接监测。":
+    String.Join("\n",Array.ConvertAll(list,d=>(d.Local?"本机  ·  ":"其他  ·  ")+d.Name+"    "+(d.Transport=="ws"?"WebSocket":"HTTP 备用")+"    "+d.Services+" 个服务"));
+  }
   int refreshTicks;
   bool InForwards { get {return Find<StackPanel>("MapPage").Visibility==Visibility.Visible;} }
   Button RowButton(string caption,Action action){
@@ -34,12 +57,13 @@ namespace FnGit {
   }
   void RenderForwards(Reply s){
    if(!s.Online||s.Generation!=probeGeneration||!Array.Exists(s.Forwards??new Forward[0],f=>f.Online&&f.ID==probeId))probeId=null;
+   ShowDevices(s);
    B("AddForward").IsEnabled=s.Online&&s.Ready;
    B("ReloadLinks").IsEnabled=s.Online;
    Label("ForwardWarning").Text=s.Warning??"";
    Visible("ForwardWarning",!String.IsNullOrEmpty(s.Warning));
    int scope=Find<ComboBox>("ServiceFilter").SelectedIndex;
-   string key=scope.ToString()+s.Online.ToString()+json.Serialize(s.Forwards);
+   string key=scope.ToString()+s.Online.ToString()+s.Generation.ToString()+json.Serialize(s.Forwards);
    if(forwardSnapshot==key)return;
    forwardSnapshot=key;
    var rows=Find<StackPanel>("ForwardRows");rows.Children.Clear();
@@ -79,7 +103,17 @@ namespace FnGit {
     DockPanel.SetDock(badge,Dock.Left);header.Children.Add(badge);
     header.Children.Add(new TextBlock{Text=item.Name,ToolTip=item.Name,FontWeight=FontWeights.SemiBold,FontSize=15,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});
     lines.Children.Add(header);
-    lines.Children.Add(new TextBlock{Text=item.Local?"本机  ·  "+item.Target+"     "+item.Requests+" 次请求":"来自另一台电脑  ·  同一飞牛账号",FontSize=12,Foreground=Color("#596C82"),Margin=new Thickness(0,3,0,8)});
+    var source=new DockPanel{Margin=new Thickness(0,5,0,8)};
+    if(item.Online||item.Watching){
+     long generation=s.Generation;
+     var watch=RowButton(item.Watching?"关闭监测":"开启监测",async()=>await Guard(async()=>{
+      Render(await Api(new{action="forward-watch",Generation=generation,ID=item.ID,Enabled=!item.Watching}));
+     }));
+     watch.ToolTip="转发页打开期间每分钟一次 HEAD /，不调用模型";
+     DockPanel.SetDock(watch,Dock.Right);source.Children.Add(watch);
+    }
+    source.Children.Add(new TextBlock{Text=item.Local?"本机  ·  "+item.Target+"     "+item.Requests+" 次请求  ·  "+item.Active+" 处理中":"来自  ·  "+(String.IsNullOrEmpty(item.Device)?"另一台电脑":item.Device),FontSize=12,Foreground=Color("#596C82"),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});
+    lines.Children.Add(source);
     var address=new DockPanel();
     var model=RowButton("复制 /v1",()=>Copy(item.URL.TrimEnd('/')+"/v1"));
     model.ToolTip="复制 OpenAI 兼容客户端的 Base URL";
@@ -88,6 +122,7 @@ namespace FnGit {
     DockPanel.SetDock(copy,Dock.Right);address.Children.Add(copy);
     address.Children.Add(new TextBox{Text=item.URL,IsReadOnly=true,MinHeight=32,FontFamily=new FontFamily("Consolas"),FontSize=13,Padding=new Thickness(7,4,7,4),VerticalContentAlignment=VerticalAlignment.Center,ToolTip=item.URL});
     lines.Children.Add(address);
+    if(item.Watching)lines.Children.Add(new TextBlock{Text="监测  ·  "+(String.IsNullOrEmpty(item.Health)?"等待服务上线":item.Health),TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=Color("#495D77"),Margin=new Thickness(0,9,0,0)});
     if(item.ID==probeId)lines.Children.Add(new TextBlock{Text=probeReport,TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=Color("#34537A"),Margin=new Thickness(0,9,0,0)});
     rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=lines,Padding=new Thickness(18,11,18,13),Margin=new Thickness(0,0,0,9)});
    }
@@ -97,6 +132,14 @@ namespace FnGit {
    B("MapNav").Click+=async(s,e)=>{Select("Map");if(state.Online)await Guard(RefreshLinks);};
    Find<ComboBox>("ServiceFilter").SelectionChanged+=(s,e)=>RenderForwards(state);
    On("ReloadLinks",RefreshLinks);
+   On("SaveDevice",async()=>{
+    Render(await Api(new{action="device-name",Name=Box("DeviceName").Text,Generation=state.Generation}));
+    Label("Message").Text="设备名称已更新，同一账号的其他助手刷新后可见。";
+   });
+   On("StopWatches",async()=>{
+    Render(await Api(new{action="watch-clear",Generation=state.Generation}));
+    Label("Message").Text="本机当前账号的自动监测已全部关闭。";
+   });
    Func<Task> add=async()=>{
     if(!B("AddForward").IsEnabled)return;
     var reply=await Api(new{action="forward-add",target=Box("Target").Text,name=Box("ServiceName").Text});

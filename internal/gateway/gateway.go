@@ -38,6 +38,7 @@ type Gateway struct {
 	gitBin     string
 	mu         sync.Mutex
 	rooms      map[string]*link.Socket
+	devices    map[*link.Socket]peerDevice
 	forwards   map[string]registration
 	locks      lockTable
 	stats      statsCache
@@ -52,7 +53,7 @@ func New(root string) *Gateway {
 
 // NewEmbedded selects the self-contained fallback for systems without Git.
 func NewEmbedded(root string) *Gateway {
-	g := &Gateway{root: root, syncSlots: make(chan struct{}, 2), forwards: make(map[string]registration), rooms: make(map[string]*link.Socket), sessions: make(map[string]*channel)}
+	g := &Gateway{root: root, syncSlots: make(chan struct{}, 2), devices: make(map[*link.Socket]peerDevice), forwards: make(map[string]registration), rooms: make(map[string]*link.Socket), sessions: make(map[string]*channel)}
 	g.loadBandwidth()
 	return g
 }
@@ -126,10 +127,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
+	g.trackDevice(uid, s, transport)
 	var published string
 	defer func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		delete(g.devices, s)
 		for k, row := range g.forwards {
 			if row.owner == s {
 				delete(g.forwards, k)

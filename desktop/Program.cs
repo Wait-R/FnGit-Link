@@ -72,6 +72,8 @@ namespace FnGit {
   public bool Online,Ready;
   public string Warning;
   public Forward[] Forwards;
+  public GatewayDevice[] Devices;
+  public string DeviceName;
   public int Port,Rate;
   public long Requests,Generation;
   public Repo[] repositories;

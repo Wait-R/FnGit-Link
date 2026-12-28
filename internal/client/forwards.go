@@ -29,15 +29,18 @@ type savedForward struct {
 }
 type Forward struct {
 	savedForward
-	URL           string
-	Local, Online bool
-	Requests      int64
+	URL              string
+	Local, Online    bool
+	Requests, Active int64
+	Watching         bool
+	Health           string
 }
 type running struct {
 	target   string
 	ctx      context.Context
 	cancel   context.CancelFunc
 	requests atomic.Int64
+	active   atomic.Int64
 }
 
 // Access to configs and the remote directory is serialized by c.actions.
@@ -48,6 +51,10 @@ type forwarding struct {
 	remote                []link.Listing
 	live                  map[string]*running
 	warning               string
+	devices               []link.Device
+	prefs                 devicePrefs
+	checks                map[string]*observation
+	prefsError            bool
 }
 
 func (c *Client) SetStorage(path string) {
@@ -146,6 +153,11 @@ func (c *Client) saveConfig(rows []savedForward) error {
 }
 
 func (c *Client) clearForwardsLocked() {
+	for _, v := range c.fwd.checks {
+		if v.cancel != nil {
+			v.cancel()
+		}
+	}
 	for _, v := range c.fwd.live {
 		v.cancel()
 	}
@@ -154,16 +166,24 @@ func (c *Client) clearForwardsLocked() {
 func (c *Client) directory(ctx context.Context, s *link.Socket) (link.Directory, error) {
 	var info link.Directory
 	req, _ := http.NewRequestWithContext(ctx, "GET", "http://link/forward-list", nil)
+	if c.desktop && c.fwd.prefs.Alias != "" {
+		req.Header.Set("X-FnGit-Device", c.fwd.prefs.Alias)
+	}
 	res, err := s.Transport.RoundTrip(req)
 	if err != nil {
 		return info, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > link.MaxForwards {
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > link.MaxForwards {
 		return info, os.ErrInvalid
 	}
+	for _, d := range info.Devices {
+		if !link.ValidAlias(d.Name) || d.Name == "" || d.Services < 0 || d.Services > link.MaxForwards || d.Transport != "ws" && d.Transport != "http" {
+			return info, os.ErrInvalid
+		}
+	}
 	for _, v := range info.Services {
-		if !validKey.MatchString(v.ID) || !link.ValidLabel(v.Name) {
+		if !validKey.MatchString(v.ID) || !link.ValidLabel(v.Name) || !link.ValidAlias(v.Device) {
 			return info, os.ErrInvalid
 		}
 	}
@@ -188,6 +208,15 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 			c.fwd.warning = "本机转发配置无法读取。为保护原设置，已暂停自动恢复。"
 			return errors.New(c.fwd.warning)
 		}
+		if c.desktop {
+			c.loadDevice()
+			if c.fwd.prefs.Alias != "" && len(info.Devices) > 0 {
+				info, err = c.directory(ctx, s)
+				if err != nil {
+					return errors.New("无法更新设备名称，请刷新")
+				}
+			}
+		}
 	}
 	if c.fwd.profile != info.Profile || c.fwd.uid != info.UID {
 		c.disconnect()
@@ -197,7 +226,11 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		c.attachQueue(s)
 	}
 	c.fwd.remote = info.Services
+	c.fwd.devices = info.Devices
 	c.fwd.warning = ""
+	if c.fwd.prefsError {
+		c.fwd.warning = "设备偏好不可读，已暂停自动监测并保留原文件。"
+	}
 	for _, entry := range c.fwd.saved {
 		if entry.Enabled && c.fwd.live[entry.ID] == nil {
 			if err := c.publishForward(ctx, s, entry); err != nil {
@@ -309,6 +342,8 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 }
 func (c *Client) forwardStatus(st *Status) {
 	st.Warning = c.fwd.warning
+	st.Devices = c.fwd.devices
+	st.DeviceName = c.fwd.prefs.Alias
 	st.Forwards = []Forward{}
 	st.Ready = c.fwd.profile != "" && st.Online
 	seen := map[string]bool{}
@@ -318,6 +353,7 @@ func (c *Client) forwardStatus(st *Status) {
 		if live := c.fwd.live[entry.ID]; live != nil && st.Online {
 			row.Online = true
 			row.Requests = live.requests.Load()
+			row.Active = live.active.Load()
 		}
 		seen[entry.ID] = true
 		st.Forwards = append(st.Forwards, row)
@@ -325,6 +361,13 @@ func (c *Client) forwardStatus(st *Status) {
 	for _, entry := range c.fwd.remote {
 		if !seen[entry.ID] {
 			st.Forwards = append(st.Forwards, Forward{savedForward: savedForward{Listing: entry, Enabled: true}, Online: st.Online, URL: base + entry.ID})
+		}
+	}
+	for i := range st.Forwards {
+		row := &st.Forwards[i]
+		row.Watching = c.fwd.prefs.Watch[row.ID]
+		if result := c.fwd.checks[row.ID]; row.Online && row.Watching && result != nil {
+			row.Health = result.report
 		}
 	}
 }
@@ -387,5 +430,7 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	detach := context.AfterFunc(run.ctx, cancel)
 	defer detach()
 	run.requests.Add(1)
+	run.active.Add(1)
+	defer run.active.Add(-1)
 	link.ProxyService(w, r.WithContext(ctx), run.target)
 }

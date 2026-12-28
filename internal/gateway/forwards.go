@@ -12,6 +12,23 @@ import (
 	"fngitlink/internal/link"
 )
 
+type peerDevice struct {
+	uid, alias, fallback, transport string
+}
+
+func (d peerDevice) name() string {
+	if d.alias != "" {
+		return d.alias
+	}
+	return d.fallback
+}
+
+func (g *Gateway) trackDevice(uid string, s *link.Socket, transport string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.devices[s] = peerDevice{uid: uid, fallback: "网关-" + rand.Text()[:5], transport: transport}
+}
+
 type registration struct {
 	owner   *link.Socket
 	service link.Listing
@@ -48,13 +65,37 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			return
 		}
 		info := link.Directory{UID: uid, Profile: id, Services: []link.Listing{}}
+		alias := r.Header.Get("X-FnGit-Device")
+		if !link.ValidAlias(alias) {
+			http.Error(w, "invalid alias", 400)
+			return
+		}
 		g.mu.Lock()
+		self := g.devices[s]
+		self.alias = alias
+		g.devices[s] = self
+		counts := map[*link.Socket]int{}
 		for key, row := range g.forwards {
 			if strings.HasPrefix(key, uid+"/") && !row.owner.IsClosed() {
-				info.Services = append(info.Services, row.service)
+				item := row.service
+				item.Device = g.devices[row.owner].name()
+				info.Services = append(info.Services, item)
+				counts[row.owner]++
+			}
+		}
+		for peer, d := range g.devices {
+			if d.uid == uid && !peer.IsClosed() {
+				info.Devices = append(info.Devices, link.Device{Name: d.name(), Local: peer == s, Services: counts[peer], Transport: d.transport})
 			}
 		}
 		g.mu.Unlock()
+		sort.Slice(info.Devices, func(i, j int) bool {
+			a, b := info.Devices[i], info.Devices[j]
+			if a.Local != b.Local {
+				return a.Local
+			}
+			return a.Name < b.Name
+		})
 		sort.Slice(info.Services, func(i, j int) bool { return info.Services[i].ID < info.Services[j].ID })
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(info)
@@ -106,6 +147,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			http.Error(w, "service limit", 429)
 			return
 		}
+		meta.Device = ""
 		g.forwards[key] = registration{s, meta}
 	case "/forward-stop":
 		g.mu.Lock()
