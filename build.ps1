@@ -25,11 +25,18 @@ $env:CGO_ENABLED='0'
 if ($LASTEXITCODE) { throw 'Icon build failed' }
 foreach ($os in @('windows','linux')) {
     $env:GOOS=$os
-    $outFile=if($os -eq 'windows'){'dist/FnGit-Link.exe'}else{'dist/fngit-link-linux-amd64'}
-    & $go build -trimpath -ldflags '-s -w' -o $outFile ./cmd/helper
+    $outFile=if($os -eq 'windows'){'build/engine.exe'}else{'dist/fngit-link-linux-amd64'}
+    & $go build -buildvcs=false -trimpath -ldflags '-s -w' -o $outFile ./cmd/helper
     if($LASTEXITCODE){ throw 'Helper build failed' }
+    if($os -eq 'windows'){
+        & "$PSScriptRoot/desktop/build-windows.ps1" -Engine "$PSScriptRoot/build/engine.exe" -OutFile "$PSScriptRoot/dist/FnGit-Link.exe" -Icon "$stage/ICON_256.PNG"
+    }
 }
-& $go build -trimpath -ldflags '-s -w' -o "$stage\app\fngitlink" ./cmd/nas
+# The NAS serves only the standalone helpers from this build.
+if ($version -notmatch '^\d+(\.\d+){2}(-\d+)?$') { throw 'Invalid release version' }
+New-Item -ItemType Directory -Path "$stage\app\helpers" -Force | Out-Null
+Copy-Item -LiteralPath 'dist/FnGit-Link.exe','dist/fngit-link-linux-amd64' -Destination "$stage\app\helpers" -Force
+& $go build -buildvcs=false -trimpath -ldflags "-s -w -X main.release=$version" -o "$stage\app\fngitlink" ./cmd/nas
 if ($LASTEXITCODE){ throw 'NAS build failed' }
 Push-Location -LiteralPath $stage
 try {

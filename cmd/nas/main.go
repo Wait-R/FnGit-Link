@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fngitlink/internal/gateway"
@@ -11,9 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+var release string
 
 func main() {
 	sock := flag.String("socket", "", "fnOS gateway Unix socket")
@@ -22,7 +27,8 @@ func main() {
 	if *sock == "" || *root == "" {
 		log.Fatal("missing --socket or --data")
 	}
-	if err := os.MkdirAll(*root, 0700); err != nil {
+	storage, err := gateway.OpenLocation(*root, os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+	if err != nil {
 		log.Fatal(err)
 	}
 	if f, err := os.Lstat(*sock); err == nil {
@@ -45,7 +51,32 @@ func main() {
 	if err = os.Chmod(*sock, 0666); err != nil {
 		log.Fatal(err)
 	}
-	srv := http.Server{Handler: gateway.New(*root), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 70 * time.Second}
+	var ready atomic.Pointer[gateway.Gateway]
+	syncCtx, cancelSync := context.WithCancel(context.Background())
+	defer cancelSync()
+	go func() {
+		g := gateway.New(storage.Activate())
+		g.SetLocation(storage)
+		if release != "" {
+			exe, err := os.Executable()
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := g.LoadHelpers(filepath.Join(filepath.Dir(exe), "helpers"), release); err != nil {
+				log.Printf("desktop downloads unavailable: %v", err)
+			}
+		}
+		ready.Store(g)
+		g.SyncLoop(syncCtx)
+	}()
+	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g := ready.Load(); g != nil {
+			g.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "FnGit Link 正在启动或迁移数据，请稍后重试", 503)
+	}), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 70 * time.Second}
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
 	go func() { <-ch; srv.Close() }()

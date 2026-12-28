@@ -1,4 +1,4 @@
-// Command icon renders the small Git branch mark used by the fnOS desktop.
+// Command icon renders the gateway mark used by the fnOS desktop.
 package main
 
 import (
@@ -21,7 +21,7 @@ func main() {
 		out := image.NewNRGBA(image.Rect(0, 0, n, n))
 		for i := range n {
 			for j := range n {
-				var a, b int
+				var a, b, c int
 				for dx := range 4 {
 					for dy := range 4 {
 						x := (float64(4*i+dx) + .5) * 8 / float64(n)
@@ -30,14 +30,24 @@ func main() {
 							continue
 						}
 						a++
-						dot := func(u, v float64) bool { return math.Abs(math.Hypot(x-u, y-v)-3) < 1.35 }
-						if dot(10, 8) || dot(10, 24) || dot(22, 10) || (math.Abs(x-10) < 1.35 && y >= 11 && y <= 21) || (x >= 10 && x <= 22 && math.Abs(y-(21-(x-10)*.68)) < 1.65) {
+						line := func(x1, y1, x2, y2 float64) bool {
+							u, v := x2-x1, y2-y1
+							t := math.Min(1, math.Max(0, ((x-x1)*u+(y-y1)*v)/(u*u+v*v)))
+							return math.Hypot(x-x1-u*t, y-y1-v*t) < 1.52
+						}
+						if math.Hypot(x-22.7, y-9.4) < 3.3 {
+							c++
+						} else if line(8, 22.5, 8, 12) || line(8, 12, 16, 7.4) || line(8, 18, 15, 14) || line(16, 24.6, 24, 20) || line(24, 20, 24, 15.4) || line(15.7, 20.7, 22.7, 16.7) {
 							b++
 						}
 					}
 				}
 				if a > 0 {
-					out.SetNRGBA(i, j, color.NRGBA{uint8(4 + 240*b/a), uint8(118 + 137*b/a), uint8(94 + 155*b/a), uint8(a * 255 / 16)})
+					t := float64(i+j) / float64(n*2)
+					mix := func(base, accent float64) uint8 {
+						return uint8((base*float64(a-b-c) + 255*float64(b) + accent*float64(c)) / float64(a))
+					}
+					out.SetNRGBA(i, j, color.NRGBA{mix(8+72*t, 82), mix(148-88*t, 244), mix(254-12*t, 214), uint8(a * 255 / 16)})
 				}
 			}
 		}

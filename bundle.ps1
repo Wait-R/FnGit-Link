@@ -37,19 +37,22 @@ try {
         }
         foreach($item in $files) { $notices += (Get-Content -LiteralPath $item.FullName -Raw) }
     }
+    $notices += @('','Microsoft Edge WebView2 SDK 1.0.2903.40 (x64)','Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.Wpf.dll, WebView2Loader.dll','Copyright Microsoft Corporation. All rights reserved.','https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40/license','The Microsoft Edge WebView2 Runtime is installed separately.')
     $notices | Set-Content -Encoding utf8NoBOM -LiteralPath dist/THIRD-PARTY-NOTICES.txt
 } finally {
     $env:GOOS = $oldGoOS
     $env:GOARCH = $oldGoArch
     $env:CGO_ENABLED = $oldCgo
 }
-$kit = "dist/FnGit-Link-$version.zip"
-$source = "dist/FnGit-Link-$version-source.zip"
+$kitVersion = $version
+$kit = "dist/FnGit-Link-$kitVersion.zip"
+$source = "dist/FnGit-Link-$kitVersion-source.zip"
 $artifacts += @('README.md','dist/THIRD-PARTY-NOTICES.txt')
-$artifacts | ForEach-Object {
+$docs = @(Get-ChildItem -LiteralPath docs -Filter '*.md' -File | Sort-Object Name | ForEach-Object { "docs/$($_.Name)" })
+($artifacts + $docs) | ForEach-Object {
     $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $_
-    $hash.Hash.ToLowerInvariant() + '  ' + (Split-Path -Leaf $_)
-} | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
-Compress-Archive -LiteralPath ($artifacts + 'dist/SHA256SUMS.txt') -DestinationPath $kit -Force
-Compress-Archive -LiteralPath @('cmd','internal','package','docs','build.ps1','bundle.ps1','go.mod','go.sum','README.md','.gitignore','dist/THIRD-PARTY-NOTICES.txt') -DestinationPath $source -Force
+    $hash.Hash.ToLowerInvariant() + '  ' + ($_ -replace '^dist/', '')
+} | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding utf8NoBOM
+Compress-Archive -LiteralPath ($artifacts + @('docs','dist/SHA256SUMS.txt')) -DestinationPath $kit -Force
+Compress-Archive -LiteralPath @('cmd','desktop','internal','package','docs','build.ps1','bundle.ps1','go.mod','go.sum','README.md','.gitattributes','.gitignore','dist/THIRD-PARTY-NOTICES.txt') -DestinationPath $source -Force
 Get-FileHash -LiteralPath $kit,$source | Format-List

@@ -1,0 +1,347 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"fngitlink/internal/link"
+)
+
+type savedForward struct {
+	link.Listing
+	Target  string
+	Enabled bool
+}
+type Forward struct {
+	savedForward
+	URL           string
+	Local, Online bool
+	Requests      int64
+}
+type running struct {
+	target   string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	requests atomic.Int64
+}
+
+// Access to configs and the remote directory is serialized by c.actions.
+// Inbound requests only need the current allow-list, protected by c.mu.
+type forwarding struct {
+	storage, profile, uid string
+	saved                 []savedForward
+	remote                []link.Listing
+	live                  map[string]*running
+	warning               string
+}
+
+func (c *Client) SetStorage(path string) { c.fwd.storage = path }
+
+var inputPort = regexp.MustCompile("(?i)^(?:http://)?(?:127[.]0[.]0[.]1:|localhost:)([0-9]{1,5})(?:/v1)?/?$|^([0-9]{1,5})$")
+var userID = regexp.MustCompile("^[1-9][0-9]{0,9}$")
+
+func (c *Client) target(input string) (string, error) {
+	input = strings.ReplaceAll(strings.TrimSpace(input), "：", ":")
+	match := inputPort.FindStringSubmatch(input)
+	if match == nil {
+		return "", errors.New("请输入本机 HTTP 地址，如 127.0.0.1:1234，或只填端口")
+	}
+	port, _ := strconv.Atoi(match[1] + match[2])
+	addr := "127.0.0.1:" + strconv.Itoa(port)
+	if port < 1 || port > 65535 || addr == c.addr {
+		return "", errors.New("请使用 1 至 65535 内的端口，避开助手端口")
+	}
+	return addr, nil
+}
+
+func (c *Client) configFile() string {
+	return filepath.Join(c.fwd.storage, c.fwd.profile+"-"+c.fwd.uid+".json")
+}
+func (c *Client) loadConfig() error {
+	if c.fwd.storage == "" {
+		return nil
+	}
+	file, err := os.Open(c.configFile())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 65537))
+	var rows []savedForward
+	if err != nil || len(data) > 65536 || json.Unmarshal(data, &rows) != nil || len(rows) > link.MaxForwards {
+		return os.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, entry := range rows {
+		target, e := c.target(entry.Target)
+		if e != nil || target != entry.Target || !validKey.MatchString(entry.ID) || !link.ValidLabel(entry.Name) || seen[entry.ID] || seen[target] {
+			return os.ErrInvalid
+		}
+		seen[entry.ID] = true
+		seen[target] = true
+	}
+	c.fwd.saved = rows
+	return nil
+}
+func (c *Client) saveConfig(rows []savedForward) error {
+	if c.fwd.storage != "" {
+		if err := os.MkdirAll(c.fwd.storage, 0700); err != nil {
+			return err
+		}
+		f, err := os.CreateTemp(c.fwd.storage, ".tmp-")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		err = json.NewEncoder(f).Encode(rows)
+		if err == nil {
+			err = f.Sync()
+		}
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+		if err = os.Rename(f.Name(), c.configFile()); err != nil {
+			return err
+		}
+	}
+	c.fwd.saved = rows
+	return nil
+}
+
+func (c *Client) clearForwardsLocked() {
+	for _, v := range c.fwd.live {
+		v.cancel()
+	}
+	c.fwd = forwarding{storage: c.fwd.storage}
+}
+func (c *Client) directory(ctx context.Context, s *link.Socket) (link.Directory, error) {
+	var info link.Directory
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://link/forward-list", nil)
+	res, err := s.Transport.RoundTrip(req)
+	if err != nil {
+		return info, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > link.MaxForwards {
+		return info, os.ErrInvalid
+	}
+	for _, v := range info.Services {
+		if !validKey.MatchString(v.ID) || !link.ValidLabel(v.Name) {
+			return info, os.ErrInvalid
+		}
+	}
+	return info, nil
+}
+func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
+	if s == nil || s.IsClosed() {
+		return errors.New("请先连接飞牛")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	info, err := c.directory(ctx, s)
+	if err != nil {
+		c.fwd.warning = "无法读取转发列表，请检查网络和飞牛端版本（需要 0.3.0 及以上）。"
+		return errors.New(c.fwd.warning)
+	}
+	if c.fwd.profile == "" {
+		c.fwd.profile = info.Profile
+		c.fwd.uid = info.UID
+		if err := c.loadConfig(); err != nil {
+			c.fwd.profile = ""
+			c.fwd.warning = "本机转发配置无法读取。为保护原设置，已暂停自动恢复。"
+			return errors.New(c.fwd.warning)
+		}
+	}
+	if c.fwd.profile != info.Profile || c.fwd.uid != info.UID {
+		c.disconnect()
+		return errors.New("设备或账号已变化，请重新连接")
+	}
+	c.fwd.remote = info.Services
+	c.fwd.warning = ""
+	for _, entry := range c.fwd.saved {
+		if entry.Enabled && c.fwd.live[entry.ID] == nil {
+			if err := c.publishForward(ctx, s, entry); err != nil {
+				c.fwd.warning = err.Error()
+			}
+		}
+	}
+	return nil
+}
+func (c *Client) publishForward(ctx context.Context, s *link.Socket, entry savedForward) error {
+	data, _ := json.Marshal(entry.Listing)
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://link/forward-register", bytes.NewReader(data))
+	req.Header.Set(link.ShareHeader, entry.ID)
+	res, err := s.Transport.RoundTrip(req)
+	if err != nil {
+		return errors.New("已保存，等待重新连接后发布。")
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 409 {
+		return errors.New("相同链接已在另一台设备发布。")
+	}
+	if res.StatusCode != 204 {
+		return errors.New("发布失败，请检查账号下在线服务数量（上限 64）。")
+	}
+	live, cancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fwd.live == nil {
+		c.fwd.live = make(map[string]*running)
+	}
+	c.fwd.live[entry.ID] = &running{target: entry.Target, ctx: live, cancel: cancel}
+	return nil
+}
+func (c *Client) changeForward(ctx context.Context, action, id, name, target string, enabled bool) error {
+	s := c.peer
+	if s == nil || s.IsClosed() {
+		return errors.New("请先连接飞牛")
+	}
+	if action == "forward-list" || c.fwd.profile == "" {
+		if err := c.refreshForwards(ctx, s); err != nil || action == "forward-list" {
+			return err
+		}
+	}
+	rows := append([]savedForward{}, c.fwd.saved...)
+	if action == "forward-add" {
+		addr, err := c.target(target)
+		if err != nil {
+			return err
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			_, p, _ := net.SplitHostPort(addr)
+			name = "HTTP · " + p
+		}
+		if !link.ValidLabel(name) {
+			return errors.New("名称最多 48 个字符，不能包含控制字符")
+		}
+		for _, entry := range rows {
+			if entry.Target == addr {
+				return errors.New("该端口已添加，请从列表复制已有链接。")
+			}
+		}
+		if len(rows) >= link.MaxForwards {
+			return errors.New("最多可保存 64 个服务")
+		}
+		rows = append(rows, savedForward{link.Listing{ID: rand.Text(), Name: name}, addr, true})
+	} else {
+		idx := -1
+		for i, entry := range rows {
+			if entry.ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errors.New("只能管理本机提供的服务")
+		}
+		if action == "forward-delete" {
+			rows = append(rows[:idx], rows[idx+1:]...)
+		} else {
+			rows[idx].Enabled = enabled
+		}
+	}
+	if err := c.saveConfig(rows); err != nil {
+		return errors.New("无法保存本机配置，未更改服务。")
+	}
+	if action == "forward-delete" || action == "forward-toggle" && !enabled {
+		c.mu.Lock()
+		if run := c.fwd.live[id]; run != nil {
+			run.cancel()
+			delete(c.fwd.live, id)
+		}
+		c.mu.Unlock()
+		for i, entry := range c.fwd.remote {
+			if entry.ID == id {
+				c.fwd.remote = append(c.fwd.remote[:i], c.fwd.remote[i+1:]...)
+				break
+			}
+		}
+		if s.Call(ctx, "/forward-stop", id) != nil {
+			c.fwd.warning = "本机已停止转发，飞牛列表稍后更新。"
+			return nil
+		}
+	}
+	if err := c.refreshForwards(ctx, s); err != nil {
+		c.fwd.warning = fmt.Sprintf("已保存。%s", err)
+	}
+	return nil
+}
+func (c *Client) forwardStatus(st *Status) {
+	st.Warning = c.fwd.warning
+	st.Forwards = []Forward{}
+	st.Ready = c.fwd.profile != "" && st.Online
+	seen := map[string]bool{}
+	base := "http://" + c.addr + "/f/"
+	for _, entry := range c.fwd.saved {
+		row := Forward{savedForward: entry, Local: true, URL: base + entry.ID}
+		if live := c.fwd.live[entry.ID]; live != nil && st.Online {
+			row.Online = true
+			row.Requests = live.requests.Load()
+		}
+		seen[entry.ID] = true
+		st.Forwards = append(st.Forwards, row)
+	}
+	for _, entry := range c.fwd.remote {
+		if !seen[entry.ID] {
+			st.Forwards = append(st.Forwards, Forward{savedForward: savedForward{Listing: entry, Enabled: true}, Online: st.Online, URL: base + entry.ID})
+		}
+	}
+}
+func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
+	id, _ := link.ForwardPath(r.URL.Path)
+	if !validKey.MatchString(id) || !localAPIRequest(r) {
+		http.Error(w, "local API clients only", 403)
+		return
+	}
+	c.mu.RLock()
+	s := c.peer
+	c.mu.RUnlock()
+	if s == nil || s.IsClosed() {
+		http.Error(w, "FnGit Link offline", 503)
+		return
+	}
+	if r.ContentLength != 0 && r.ProtoMajor == 1 {
+		if http.NewResponseController(w).EnableFullDuplex() != nil {
+			http.Error(w, "streaming unavailable", 500)
+			return
+		}
+	}
+	link.Proxy(w, r, s.Transport, "link", r.URL.Path, "")
+}
+func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
+	id, path := link.ForwardPath(r.URL.Path)
+	c.mu.RLock()
+	run := c.fwd.live[id]
+	c.mu.RUnlock()
+	if run == nil || id != r.Header.Get(link.ShareHeader) || run.ctx.Err() != nil {
+		http.Error(w, "service offline", 503)
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	detach := context.AfterFunc(run.ctx, cancel)
+	defer detach()
+	run.requests.Add(1)
+	link.Proxy(w, r.WithContext(ctx), link.LocalTransport, run.target, path, "")
+}

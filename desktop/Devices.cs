@@ -1,0 +1,436 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Text.RegularExpressions;
+using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Web.WebView2.Core;
+using Forms=System.Windows.Forms;
+
+namespace FnGit {
+ internal partial class Desktop{
+  CoreWebView2Environment browser;
+  async Task<CoreWebView2Environment> EnvironmentForDevice(){
+   if(browser==null){
+    CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bin);
+    browser=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Home,"WebView"),new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-sync --no-first-run"));
+   }
+   return browser;
+  }
+  void CloseSession(){
+   if(session==null)return;
+   var old=session;session=null;old.Close();
+  }
+  static bool IsEntry(string raw){
+   return Regex.IsMatch(raw,@"^https://fnos\.net/[a-zA-Z0-9_-]{1,100}/?$",RegexOptions.IgnoreCase);
+  }
+  async Task<Window> Web(Window old,string url,string title,bool bridge,bool authorize=false){
+   if(old!=null)old.Close();
+   var uri=new Uri(url);var host=uri.GetLeftPart(UriPartial.Authority);
+   bool shortURL=authorize&&IsEntry(url);
+   var control=new WebView2();
+   var w=new Window{Content=control,Title=title+"   ·   "+host,Width=bridge?915:1100,Height=720,MinHeight=440,MinWidth=660,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+   var probe=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+   bool accepted=false;
+   w.Closing+=(s,e)=>{if(bridge&&!quitting&&w==session){e.Cancel=true;w.Hide();}};
+   w.Closed+=(s,e)=>{
+    probe.Stop();control.Dispose();if(w==manager)manager=null;
+    if(w==login){login=null;if(!quitting)Render(state);}
+   };
+   if(silent&&(bridge||authorize)){
+    w.ShowActivated=false;w.ShowInTaskbar=false;w.Opacity=0;
+    w.Show();w.Hide();w.Opacity=1;w.ShowInTaskbar=true;w.ShowActivated=true;
+   }else w.Show();
+   try{
+    await control.EnsureCoreWebView2Async(await EnvironmentForDevice());
+    var core=control.CoreWebView2;
+    core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=authorize;
+    core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsGeneralAutofillEnabled=false;
+    core.NewWindowRequested+=(s,e)=>{
+     e.Handled=true;
+     if(shortURL&&e.Uri!=null&&e.Uri.StartsWith("https://",StringComparison.OrdinalIgnoreCase)){
+      string next=e.Uri;
+      w.Dispatcher.BeginInvoke(new Action(()=>{if(login==w&&!quitting)core.Navigate(next);}));
+     }
+    };
+    core.NavigationStarting+=(s,e)=>{
+     Uri target;
+     if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out target)||target.UserInfo!=""){e.Cancel=true;return;}
+     var dest=target.GetLeftPart(UriPartial.Authority);
+     if(String.Equals(host,dest,StringComparison.OrdinalIgnoreCase))return;
+     if(shortURL&&target.Scheme=="https"&&target.HostNameType==UriHostNameType.Dns){
+      // Never silently grant a new host access to the desktop bridge.
+      if(dest==device||target.Host.EndsWith(".fnos.net",StringComparison.OrdinalIgnoreCase)){
+       host=dest;w.Title=title+"   ·   "+host;return;
+      }
+      e.Cancel=true;
+      w.Dispatcher.BeginInvoke(new Action(()=>{
+       if(w!=login||quitting)return;
+       if(silent){Label("Message").Text="设备地址已变化，请断开并重新确认飞牛地址。";return;}
+       if(MessageBox.Show(w,"FN Connect 请求打开以下设备，请核对地址后继续。\n\n"+dest,"确认飞牛设备",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes&&login==w){
+        host=dest;w.Title=title+"   ·   "+host;core.Navigate(target.AbsoluteUri);
+       }
+      }));
+      return;
+     }
+     e.Cancel=true;Label("Message").Text="已阻止跨设备跳转，请核对飞牛地址。";
+    };
+    if(authorize){
+     // The official page owns sign-in and cookies. Only a readiness bit is
+     // returned to WPF. No credential, cookie or page contents are exported.
+     Func<Task> check=async()=>{
+      if(quitting||accepted||login!=w||host=="https://fnos.net")return;
+      try{
+       if(new Uri(core.Source).GetLeftPart(UriPartial.Authority)!=host)return;
+       await core.ExecuteScriptAsync(@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;fetch('/app/fngitlink/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)}).then(r=>r.ok?r.text():'').then(v=>{if(v==='FnGit Link ready')window.chrome.webview.postMessage('ready')}).catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()");
+      }catch(Exception){/* Navigation may have disposed the previous document. */}
+     };
+     core.WebMessageReceived+=(s,e)=>{
+      Uri src;
+      if(quitting||accepted||login!=w||e.WebMessageAsJson!="\"ready\""||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.GetLeftPart(UriPartial.Authority)!=host||host=="https://fnos.net")return;
+      var final=host;
+      w.Dispatcher.BeginInvoke(new Action(async()=>{
+       if(accepted||quitting||busy||login!=w||host!=final)return;
+       accepted=true;probe.Stop();
+       await Guard(async()=>await ConnectDevice(final));
+       if(login==w&&!state.Online){accepted=false;probe.Start();}
+      }));
+     };
+     probe.Tick+=async(s,e)=>await check();
+     core.NavigationCompleted+=async(s,e)=>{if(e.IsSuccess)await check();};
+     probe.Start();
+    }
+    core.NavigationCompleted+=(s,e)=>{if(!e.IsSuccess&&!quitting&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)Label("Message").Text="飞牛页面未加载成功，请检查地址、登录和网络。";};
+    core.Navigate(url);
+    return w;
+   }catch{w.Close();throw;}
+  }
+  async Task Disconnect(){
+   if(File.Exists(profileFile))File.Delete(profileFile);
+   if(login!=null)login.Close();
+   if(manager!=null)manager.Close();
+   CloseSession();
+   Render(await Api(new{action="disconnect"}));
+  }
+  async Task Forget(){
+   if(MessageBox.Show("清除助手内的设备地址和飞牛登录状态？固定链接仍保留在本机。","忘记登录",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+   await Disconnect();
+   var env=await EnvironmentForDevice();
+   var controller=await env.CreateCoreWebView2ControllerAsync(new System.Windows.Interop.WindowInteropHelper(main).Handle);
+   try{controller.IsVisible=false;await controller.CoreWebView2.Profile.ClearBrowsingDataAsync();}
+   finally{controller.Close();}
+   var file=Path.Combine(Program.Home,"device.txt");
+   if(File.Exists(file))File.Delete(file);
+   Box("Address").Clear();entry=device="";
+   Label("Message").Text="已清除登录信息。";
+  }
+  async Task Connect(){
+   if(cloning||login!=null||session!=null||state.Online)return;
+   var input=Box("Address").Text.Trim();
+   string first=input;
+   if(!IsEntry(input)){
+    var value=await Api(new{action="validate",url=input});
+    first=value.Origin+"/";
+    input=value.Origin;
+   }
+   entry=input;
+   Box("Address").Text=entry;
+   login=await Web(null,first,"登录飞牛 · 登录后将自动连接",false,true);
+   Render(state);
+  }
+  async Task ConnectDevice(string host){
+   var response=await Api(new{action="connect",url=host});
+   if(response.Origin!=host||!response.Redirect.StartsWith(host+"/app/fngitlink/#pair=",StringComparison.Ordinal))throw new Exception("连接地址异常。");
+   Exception failure=null;
+   try{
+    session=await Web(null,response.Redirect,"设备连接",true);
+    device=host;
+    if(login!=null)login.Close();
+    Render(response);
+   }catch(Exception e){failure=e;}
+   if(failure!=null){CloseSession();Render(await Api(new{action="disconnect"}));throw new Exception(failure.Message,failure);}
+  }
+
+  Repo[] catalog=new Repo[0];
+  string backend="";
+  void ResetCatalog(){
+   catalog=new Repo[0];catalogUser="";backend="";
+   Box("RepoFilter").Clear();FilterCatalog();
+  }
+  void FilterCatalog(){
+   string choice=Projects.SelectedItem as string;
+   string filter=Box("RepoFilter").Text.Trim();
+   Projects.Items.Clear();
+   foreach(var repo in catalog){
+    if((LabelFor(repo)+" "+repo.Description).IndexOf(filter,StringComparison.OrdinalIgnoreCase)>=0)
+     Projects.Items.Add(LabelFor(repo));
+   }
+   Label("RepoCount").Text="我的仓库   "+Projects.Items.Count+(filter!=""?" / "+catalog.Length:"");
+   if(Projects.Items.Count>0)Projects.SelectedIndex=choice!=null&&Projects.Items.Contains(choice)?Projects.Items.IndexOf(choice):0;
+   UpdateCommand();
+  }
+  async Task Catalog(){
+   try{
+    Label("Message").Text="正在获取仓库…";
+    var info=await Api(new{action="catalog"});
+    if(!Regex.IsMatch(info.uid??"","^[1-9][0-9]{0,9}$"))throw new Exception("飞牛返回的账号无效。");
+    catalogUser=info.uid;backend=info.backend??"";
+    catalog=Array.FindAll(info.repositories??new Repo[0],repo=>repo.State!="trash"&&(!repo.Shared||Regex.IsMatch(repo.Owner??"","^[1-9][0-9]{0,9}$"))&&Regex.IsMatch(repo.Name??"","^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"));
+    FilterCatalog();Label("Message").Text="";
+   }catch(Exception e){
+    ResetCatalog();
+    Label("Message").Text="仓库列表获取失败，请检查连接后刷新。"+e.GetBaseException().Message;
+   }
+  }
+  string LabelFor(Repo r){return r.Shared?r.Owner+"/"+r.Name:r.Name;}
+  Repo SelectedRepo(string n){return Array.Find(catalog,r=>LabelFor(r)==n);}
+  string PathFor(string name){
+   var r=SelectedRepo(name);if(r==null)throw new Exception("请选择仓库。");
+   return "/git/"+(r.Shared?r.Owner:catalogUser)+"/"+r.Name+".git";
+  }
+  string RemoteRoot(){return (IsEntry(entry)?entry.TrimEnd('/'):state.Origin)+"/app/fngitlink";}
+  string CloneArgs(string name){
+   string p=PathFor(name);
+   string remote=RemoteRoot()+p;
+   return "clone -c \"url."+origin+p+".insteadOf="+remote+"\" \""+remote+"\"";
+  }
+  void UpdateCommand(){
+   string n=Projects.SelectedItem as string;
+   bool ready=state.Online&&n!=null;
+   B("Copy").IsEnabled=B("CopyRemote").IsEnabled=B("ViewRepo").IsEnabled=ready;
+   B("ReleaseFiles").IsEnabled=B("Clone").IsEnabled=ready&&!cloning;
+   Projects.IsEnabled=Box("RepoFilter").IsEnabled=state.Online&&!cloning&&catalog.Length>0;
+   B("Refresh").IsEnabled=state.Online&&!cloning;
+   B("Disconnect").IsEnabled=B("Forget").IsEnabled=!cloning;
+   var repo=SelectedRepo(n);
+   Label("RepoMeta").Text=repo==null?"":(repo.State=="archived"?"已归档 · 只读":repo.Busy?"正在写入":repo.Shared?(repo.Role=="write"?"协作 · 读写":repo.Role=="discuss"?"协作 · 讨论":"协作 · 只读"):"私有")+"  ·  "+repo.Default+(repo.ObjectFormat=="sha256"?"  ·  SHA-256":"  ·  SHA-1")+(backend!=""?"  ·  "+backend:"");
+   Label("Repository").Text=ready?RemoteRoot()+PathFor(n):!state.Online?"请连接飞牛后选择仓库。":catalog.Length>0?"没有匹配的仓库，按 Esc 清空搜索。":"暂无可用仓库，请从仓库管理创建或刷新列表。";
+   Box("Command").Text=ready?"git "+CloneArgs(n):"";
+  }
+  // .NET Framework rejects alternate stream paths in File.WriteAllText.
+  // Use a Windows stream handle to preserve the zone before publishing.
+  [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+  static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string file,uint access,uint share,IntPtr sa,uint creation,uint flags,IntPtr template);
+  static void MarkAttachment(string temp){
+   using(var handle=CreateFileW(temp+":Zone.Identifier",0x40000000,0,IntPtr.Zero,2,0,IntPtr.Zero)){
+    if(handle.IsInvalid)throw new IOException("无法保存 Windows 文件来源标记，请换用可写的 NTFS 文件夹。");
+    var marker=System.Text.Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n");
+    using(var stream=new FileStream(handle,FileAccess.Write))stream.Write(marker,0,marker.Length);
+   }
+  }
+  async Task SaveReleaseFile(string deviceOrigin,string owner,string project,string tag,ReleaseFile attachment,string path,System.Threading.CancellationToken ct,Action<long> progress){
+   if(attachment.Size<0||attachment.Size>2147483648L||!Regex.IsMatch(attachment.SHA256??"",@"\A[0-9a-f]{64}\z"))throw new Exception("附件信息无效。");
+   if(File.Exists(path)||Directory.Exists(path))throw new IOException("同名文件已存在，请选择新的文件名。");
+   var temp=Path.Combine(Path.GetDirectoryName(path),"."+Guid.NewGuid().ToString("N")+".part");
+   bool created=false;
+   try{
+    var input=new{action="release-file",Origin=deviceOrigin,Owner=owner,Name=project,Tag=tag,File=attachment.Name,Digest=attachment.SHA256};
+    using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,origin+"/api")){
+     req.Content=new System.Net.Http.StringContent(json.Serialize(input),System.Text.Encoding.UTF8,"application/json");
+     using(var res=await http.SendAsync(req,System.Net.Http.HttpCompletionOption.ResponseHeadersRead,ct)){
+      if((int)res.StatusCode>=500)throw new System.Net.Http.HttpRequestException((await res.Content.ReadAsStringAsync()).Trim());
+      if(!res.IsSuccessStatusCode)throw new Exception((await res.Content.ReadAsStringAsync()).Trim());
+      if(res.Content.Headers.ContentLength!=attachment.Size)throw new IOException("附件长度与发布记录不一致。");
+      using(var src=await res.Content.ReadAsStreamAsync())
+      using(var abort=ct.Register(()=>src.Dispose()))
+      using(var hash=System.Security.Cryptography.SHA256.Create()){
+       long count=0;
+       long reported=0;
+       using(var dst=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true)){
+        created=true;
+        var buffer=new byte[131072];int n;
+        while((n=await src.ReadAsync(buffer,0,buffer.Length,ct))!=0){
+         count+=n;
+         if(count>attachment.Size)throw new IOException("附件超过预期长度。");
+         hash.TransformBlock(buffer,0,n,null,0);
+         await dst.WriteAsync(buffer,0,n,ct);
+         if(count-reported>=1048576||count==attachment.Size){reported=count;progress(count);}
+        }
+        hash.TransformFinalBlock(buffer,0,0);
+       }
+       if(count!=attachment.Size||!String.Equals(BitConverter.ToString(hash.Hash).Replace("-",""),attachment.SHA256,StringComparison.OrdinalIgnoreCase))
+        throw new IOException("文件大小或 SHA-256 不一致，已中止保存。");
+      }
+     }
+    }
+    ct.ThrowIfCancellationRequested();
+    // Keep the normal Windows zone-of-origin protection for downloaded files.
+    MarkAttachment(temp);
+    File.Move(temp,path);created=false;
+   }finally{if(created)try{File.Delete(temp);}catch(IOException){}}
+  }
+
+  async Task PickRelease(){
+   string selected=Projects.SelectedItem as string;
+   var repo=SelectedRepo(selected);
+   if(repo==null||!state.Online)return;
+   string deviceOrigin=state.Origin,owner=repo.Shared?repo.Owner:catalogUser;
+   var request=new {action="release-files",Origin=deviceOrigin,Owner=owner,Name=repo.Name};
+   Label("GitTip").Text="正在读取 Release 附件…";
+   var reply=await Api(request);
+   if(state.Origin!=deviceOrigin||!state.Online||selected!=Projects.SelectedItem as string)throw new Exception("连接或所选仓库已经变化，请重试。");
+   var versions=reply.Releases??new ReleaseGroup[0];
+   if(versions.Length==0){Label("GitTip").Text="这个仓库还没有已发布的附件。";return;}
+   Label("GitTip").Text="选择附件后通过当前飞牛连接下载，保存前自动校验 SHA-256。";
+   var box=new StackPanel{Margin=new Thickness(24)};
+   var win=new Window{Owner=main,Width=590,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
+    WindowStartupLocation=WindowStartupLocation.CenterOwner,Title="Release 附件 · "+selected,Content=box,Background=Color("#FFFFFF"),FontSize=14};
+   var version=new ComboBox{ItemsSource=versions,DisplayMemberPath="Tag",MinHeight=32,Margin=new Thickness(0,6,0,14)};
+   var files=new ListBox{DisplayMemberPath="Display",Height=122,Margin=new Thickness(0,6,0,12),BorderBrush=Color("#DAE3F1"),Padding=new Thickness(6)};
+   var meta=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Color("#59636E"),MinHeight=62};
+   var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12),Foreground=Color("#34495E")};
+   var bar=new ProgressBar{Height=6,Minimum=0,Maximum=100,Foreground=Color("#2865F6"),Margin=new Thickness(0,6,0,10)};
+   var save=new Button{Content="下载并校验",MinWidth=116,Height=34,Background=Color("#2865F6"),Foreground=Color("#FFFFFF")};
+   var cancel=new Button{Content="关闭",Width=84,Margin=new Thickness(10,0,0,0)};
+   var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+   buttons.Children.Add(save);buttons.Children.Add(cancel);
+   box.Children.Add(new TextBlock{Text="发布标签",FontWeight=FontWeights.SemiBold});box.Children.Add(version);
+   box.Children.Add(new TextBlock{Text="下载任务  ·  选择文件后下载或继续",FontWeight=FontWeights.SemiBold});box.Children.Add(files);
+   box.Children.Add(meta);box.Children.Add(bar);box.Children.Add(note);box.Children.Add(buttons);
+   System.Threading.CancellationTokenSource running=null;
+   files.SelectionChanged+=(s,e)=>{
+    var file=files.SelectedItem as ReleaseFile;save.IsEnabled=file!=null;bar.Value=0;
+    meta.Text=file==null?"":String.Format("{0:N0} 字节\nSHA-256  {1}",file.Size,file.SHA256);
+    save.Content=file!=null&&file.Saved>0?"继续下载":"下载并校验";
+    if(file!=null)bar.Value=file.Saved*100.0/Math.Max(1,file.Size);
+    note.Text=file!=null&&file.Saved>0?"已缓存 "+(file.Saved/1048576.0).ToString("0.0")+" MiB。选择新文件名继续，完成后校验完整文件。":"请核对发布者和摘要。中断后重选同一附件可续传，不会覆盖已有文件。";
+   };
+   version.SelectionChanged+=(s,e)=>{var group=version.SelectedItem as ReleaseGroup;files.ItemsSource=group==null?null:group.Files;files.SelectedIndex=0;};
+   version.SelectedIndex=0;
+   cancel.Click+=(s,e)=>{if(running==null)win.Close();else running.Cancel();};
+   win.Closing+=(s,e)=>{if(running!=null){running.Cancel();e.Cancel=true;}};
+   save.Click+=async(s,e)=>{
+    var file=files.SelectedItem as ReleaseFile;var group=version.SelectedItem as ReleaseGroup;
+    if(file==null||group==null||running!=null)return;
+    try{
+     var suggested=file.Name??"";
+     if(suggested==""||suggested.IndexOfAny(Path.GetInvalidFileNameChars())>=0||suggested=="."||suggested=="..")throw new Exception("附件文件名与 Windows 不兼容。");
+     var picker=new Microsoft.Win32.SaveFileDialog{Title="将附件保存到新文件",FileName=suggested,OverwritePrompt=true,AddExtension=false};
+     if(picker.ShowDialog(win)!=true)return;
+     running=new System.Threading.CancellationTokenSource();
+     bar.Value=0;save.IsEnabled=files.IsEnabled=version.IsEnabled=false;cancel.Content="取消下载";note.Text="准备下载…";
+     for(int retry=0;;retry++){
+     if(retry>0){
+      note.Text="连接中断，正在重试 "+retry+" / 2";
+      await Task.Delay(1000*retry,running.Token);
+     }
+     file.Status=retry>0?"重试中":"下载中";files.Items.Refresh();
+     try{
+     var speedClock=Stopwatch.StartNew();
+     await SaveReleaseFile(deviceOrigin,owner,repo.Name,group.Tag,file,picker.FileName,running.Token,n=>{
+      bar.Value=n*100.0/Math.Max(1,file.Size);
+      double rate=n/Math.Max(0.1,speedClock.Elapsed.TotalSeconds);
+      note.Text=String.Format("已处理 {0:N1} / {1:N1} MiB   ·   {2:N1} MiB/s   ·   预计剩余 {3:N0} 秒",n/1048576.0,file.Size/1048576.0,rate/1048576.0,(file.Size-n)/Math.Max(1,rate));
+     });
+     break;
+     }catch(Exception error){
+      if(running.IsCancellationRequested||retry>=2||!(error is System.Net.Http.HttpRequestException||error is IOException||error is TaskCanceledException)||File.Exists(picker.FileName))throw;
+     }
+     }
+     file.Status="已校验";file.Saved=0;files.Items.Refresh();
+     bar.Value=100;note.Text="SHA-256 校验通过，已保存到 "+picker.FileName;Label("GitTip").Text=note.Text;
+    }catch(Exception err){file.Status=running!=null&&running.IsCancellationRequested?"已中断":"下载失败";files.Items.Refresh();save.Content="重新下载";note.Text=running!=null&&running.IsCancellationRequested?"下载已中断，可重新下载同一附件以继续。":err.GetBaseException().Message;bar.Value=0;}
+    finally{if(running!=null)running.Dispose();running=null;save.IsEnabled=files.IsEnabled=version.IsEnabled=true;cancel.Content="关闭";}
+   };
+   win.ShowDialog();
+  }
+  async Task Clone(){
+   string n=Projects.SelectedItem as string;if(cloning||!state.Online||n==null)return;
+   using(var folder=new Forms.FolderBrowserDialog{Description="选择克隆到的父文件夹"}){
+    if(folder.ShowDialog()!=Forms.DialogResult.OK)return;
+    if(!state.Online||n!=Projects.SelectedItem as string)throw new Exception("连接或仓库选择发生变化，请重试。");
+    await CloneInto(folder.SelectedPath,n);
+   }
+  }
+  async Task CloneInto(string parent,string n){
+    var selected=SelectedRepo(n);if(selected==null)throw new Exception("请选择仓库。");
+    string dest=Path.Combine(parent,selected.Name);
+    if(Directory.Exists(dest)||File.Exists(dest))throw new Exception("同名目录已存在，请更换位置。");
+    var program=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","cmd","git.exe");
+    if(!File.Exists(program))program="git.exe";
+    var lfs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","mingw64","bin","git-lfs.exe");
+    var filters=File.Exists(lfs)?"-c \"filter.lfs.process=git-lfs filter-process\" -c filter.lfs.required=true -c \"lfs.url="+origin+PathFor(n)+"/info/lfs\" ":"";
+    var start=new ProcessStartInfo(program,filters+"-c http.proxy= -c http.followRedirects=false -c credential.helper= "+CloneArgs(n).Replace("clone -c ","clone --progress -c ")+" \""+dest+"\""){
+     UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=parent,RedirectStandardOutput=true,RedirectStandardError=true
+    };
+    start.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";start.EnvironmentVariables["GIT_ALLOW_PROTOCOL"]="http";
+    start.EnvironmentVariables["GIT_CONFIG_NOSYSTEM"]="1";start.EnvironmentVariables["GIT_CONFIG_GLOBAL"]="NUL";
+    start.EnvironmentVariables["GIT_CONFIG_COUNT"]="0";
+    foreach(var key in new[]{"GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_CONFIG_PARAMETERS","GIT_TEMPLATE_DIR"})start.EnvironmentVariables.Remove(key);
+    var progress=Find<ProgressBar>("GitProgress");
+    progress.IsIndeterminate=true;Visible("GitProgress",true);
+    start.EnvironmentVariables["LC_ALL"]="C";
+    cloning=true;UpdateCommand();Label("GitTip").Text="正在克隆 "+n+"，请保持连接。";
+    try{
+     using(var git=Process.Start(start)){
+      string error="";
+      var output=git.StandardOutput.ReadToEndAsync();
+      git.ErrorDataReceived+=(sender,eventArgs)=>{
+       var line=eventArgs.Data;
+       if(String.IsNullOrEmpty(line))return;
+       var match=Regex.Match(line,@"^(Receiving objects|Resolving deltas|Updating files):\s+(\d{1,3})%");
+       if(!match.Success){
+        if(line.StartsWith("fatal:")||line.StartsWith("error:"))error=line.Substring(0,Math.Min(line.Length,180));
+        return;
+       }
+       var stage=match.Groups[1].Value=="Receiving objects"?"接收对象":match.Groups[1].Value=="Resolving deltas"?"解析差异":"检出文件";
+       int percent=int.Parse(match.Groups[2].Value);
+       main.Dispatcher.BeginInvoke(new Action(()=>{
+        if(!cloning||quitting)return;
+        progress.IsIndeterminate=false;progress.Value=percent;
+        Label("GitTip").Text=n+"  ·  "+stage+"  "+percent+"%";
+       }));
+      };
+      git.BeginErrorReadLine();
+      await Task.Run(()=>git.WaitForExit());await output;
+      if(git.ExitCode!=0)throw new Exception("克隆失败，请检查 Git 和助手连接。"+error);
+      lastDir=dest;Visible("Folder",true);Label("GitTip").Text="克隆完成  ·  "+dest+(filters==""?"  ·  若使用 LFS，请安装 Git LFS 后执行 git lfs pull":"");
+     }
+    }finally{cloning=false;Visible("GitProgress",false);UpdateCommand();}
+  }
+  // Optional desktop integration test, restricted to a disposable loopback fixture.
+  // It never opens a user's stored NAS profile or accepts a remote host.
+  async Task TestFixture(){
+   int fixture;
+   if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;
+   string url="http://127.0.0.1:"+fixture;
+   Box("Address").Text=url+"/app/fngitlink/";
+   await Connect();
+   try{
+    for(int i=0;i<90;++i){
+     await Task.Delay(150);
+     var s=await Api(new{action="status"});
+     if(s.Online){Render(s);break;}
+    }
+    if(!state.Online||state.Origin!=url)throw new Exception("loopback desktop pairing failed");
+    await Catalog();
+    if(catalogUser!="1000"||!Projects.Items.Contains("Orchid"))throw new Exception("catalog mismatch");
+    Projects.SelectedItem="Orchid";Select("Git");
+    Box("RepoFilter").Text="rchI";
+    if(Projects.Items.Count!=1||!B("ViewRepo").IsEnabled)throw new Exception("search failed");
+    Box("RepoFilter").Text="no-repository-by-this-name";
+    if(Projects.Items.Count!=0||B("Clone").IsEnabled||B("CopyRemote").IsEnabled)throw new Exception("no match failed");
+    Box("RepoFilter").Clear();Projects.SelectedItem="Orchid";await Catalog();
+    if((string)Projects.SelectedItem!="Orchid"||!B("CopyRemote").IsEnabled)throw new Exception("selection lost");
+    if(!Box("Command").Text.Contains("/git/1000/Orchid.git"))throw new Exception("incorrect command");
+    await CloneInto(Program.Home,"Orchid");
+    if(!File.Exists(Path.Combine(Program.Home,"Orchid","README.md")))throw new Exception("README missing");
+    Label("GitTip").Text="已完成测试克隆，README.md 校验通过。";Visible("Folder",false);
+    RenderPreview("Git");
+    if(!IsEntry("https://fnos.net/test-device")||IsEntry("https://fnos.net.attacker.invalid/test-device")||IsEntry("https://fnos.net/test?x"))throw new Exception("Entry validation failed");
+    if(!state.Ready)throw new Exception("forwarding unavailable");
+    Render(await Api(new{action="forward-add",target="http://127.0.0.1：1234/v1",name="LM Studio"}));
+    Render(await Api(new{action="forward-add",target="8080",name="HTTP 服务"}));
+    if(state.Forwards.Length!=2||!state.Forwards[0].Online)throw new Exception("forward list failed");
+    Render(await Api(new{action="forward-toggle",id=state.Forwards[1].ID,enabled=false}));
+    Select("Map");RenderPreview("Map");
+    Console.WriteLine("Forward list and pause verified.");
+    Console.WriteLine("Embedded WebView2 paired, catalog and real Git clone verified.");
+   }finally{
+    CloseSession();
+   }
+  }
+ }
+}

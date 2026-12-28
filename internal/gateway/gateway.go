@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -26,18 +27,37 @@ var uidPattern = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
-	root  string
-	mu    sync.Mutex
-	rooms map[string]*link.Socket
-	repos sync.Map
+	location   *Location
+	syncSlots  chan struct{}
+	syncRuns   map[string]context.CancelFunc
+	syncRemote func(string, string) *gitHubRemote
+	syncKeyMu  sync.Mutex
+	helpers    downloads
+	root       string
+	gitBin     string
+	mu         sync.Mutex
+	rooms      map[string]*link.Socket
+	forwards   map[string]registration
+	locks      lockTable
+	stats      statsCache
+	sessions   map[string]*channel
 }
 
-func New(root string) *Gateway { return &Gateway{root: root, rooms: make(map[string]*link.Socket)} }
+func New(root string) *Gateway {
+	g := NewEmbedded(root)
+	g.gitBin = systemGit()
+	return g
+}
+
+// NewEmbedded selects the self-contained fallback for systems without Git.
+func NewEmbedded(root string) *Gateway {
+	return &Gateway{root: root, syncSlots: make(chan struct{}, 2), forwards: make(map[string]registration), rooms: make(map[string]*link.Socket), sessions: make(map[string]*channel)}
+}
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "same-origin")
 	uid := r.Header.Get("X-Trim-Userid")
 	if !uidPattern.MatchString(uid) || len(r.Header.Values("X-Trim-Userid")) != 1 {
 		http.Error(w, "请从飞牛应用入口登录 FnGit Link。", 401)
@@ -51,10 +71,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && (path == "" || path == "/"):
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
 		w.Write(dashboard)
+	case r.Method == "GET" && path == "/v1/session":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write([]byte("FnGit Link ready"))
 	case r.Method == "GET" && path == "/link":
-		c, err := websocket.Accept(w, r, nil)
+		if !g.acceptHandshake(r, uid) {
+			http.Error(w, "Invalid or expired connection ticket", http.StatusForbidden)
+			return
+		}
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"fngit-v1"}})
 		if err != nil {
 			return
 		}
@@ -63,73 +90,26 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		var published string
-		defer func() {
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			if g.rooms[published] == s {
-				delete(g.rooms, published)
-			}
-		}()
-		timer := time.AfterFunc(12*time.Hour, func() { _ = s.Close() })
-		defer timer.Stop()
-		s.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == "POST" && r.URL.Path == "/ready" {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			key := r.Header.Get(link.ShareHeader)
-			if strings.HasPrefix(r.URL.Path, link.Repo+"/") {
-				g.repo(w, r, uid, r.URL.Path)
-				return
-			}
-			if !keyPattern.MatchString(key) {
-				http.Error(w, "invalid key", 403)
-				return
-			}
-			room := uid + "/" + key
-			g.mu.Lock()
-			peer := g.rooms[room]
-			if r.Method == "POST" && r.URL.Path == "/publish" {
-				defer g.mu.Unlock()
-				if peer != nil && peer != s && !peer.IsClosed() {
-					http.Error(w, "busy", 409)
-					return
-				}
-				if g.rooms[published] == s {
-					delete(g.rooms, published)
-				}
-				published = room
-				g.rooms[room] = s
-				w.WriteHeader(204)
-				return
-			}
-			if r.Method == "POST" && r.URL.Path == "/unpublish" {
-				if peer == s {
-					delete(g.rooms, room)
-				}
-				g.mu.Unlock()
-				w.WriteHeader(204)
-				return
-			}
-			g.mu.Unlock()
-			if peer == nil || peer == s || peer.IsClosed() {
-				http.Error(w, "service offline", 503)
-				return
-			}
-			if r.Method == "POST" && r.URL.Path == "/check" {
-				w.WriteHeader(204)
-				return
-			}
-			if !strings.HasPrefix(r.URL.Path, "/use/") {
-				http.NotFound(w, r)
-				return
-			}
-			link.Proxy(w, r, peer.Transport, "link", strings.TrimPrefix(r.URL.Path, "/use"), key)
-		}))
+		g.servePeer(uid, s)
+	case r.Method == "POST" && strings.HasPrefix(path, "/bridge/"):
+		g.bridge(w, r, uid, strings.TrimPrefix(path, "/bridge/"))
 	case path == "/meta" && r.Method == "GET":
 		g.repo(w, r, uid, path)
-	case strings.HasPrefix(path, link.Repo+"/"):
+	case path == "/v1/helpers" || strings.HasPrefix(path, "/v1/helpers/"):
+		g.serveHelpers(w, r, path)
+	case path == "/v1/location":
+		g.locationAPI(w, r)
+	case path == "/v1/storage":
+		g.transferStorage(w, r, uid)
+	case path == "/v1/upload":
+		g.uploadPart(w, r, uid)
+	case path == "/v1/asset":
+		g.asset(w, r, uid)
+	case path == "/v1/sync":
+		g.configureSync(w, r, uid)
+	case path == "/workspace.js" || path == "/workspace.css" || strings.HasPrefix(path, "/v1/"):
+		g.workspace(w, r, uid, path)
+	case strings.HasPrefix(path, "/git/"):
 		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Mode") != "" {
 			http.Error(w, "Git clients only", 403)
 			return
@@ -140,10 +120,113 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// A single disposable namespace per verified NAS user. No path component supplied
-// by Git is ever used to choose the repository or the account.
+func (g *Gateway) servePeer(uid string, s *link.Socket) {
+	var published string
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for k, row := range g.forwards {
+			if row.owner == s {
+				delete(g.forwards, k)
+			}
+		}
+		if g.rooms[published] == s {
+			delete(g.rooms, published)
+		}
+	}()
+	timer := time.AfterFunc(12*time.Hour, func() { _ = s.Close() })
+	defer timer.Stop()
+	s.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/ready" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/forward-") || strings.HasPrefix(r.URL.Path, "/f/") {
+			g.forward(w, r, uid, s)
+			return
+		}
+		key := r.Header.Get(link.ShareHeader)
+		// Desktop attachments are read-only and use the authenticated peer UID.
+		if r.Method == "GET" && r.URL.Path == "/release-files" {
+			g.releaseFiles(w, r, uid)
+			return
+		}
+		if r.Method == "GET" && r.URL.Path == "/release-file" {
+			if !objectID.MatchString(r.URL.Query().Get("digest")) {
+				problem(w, 400, "缺少附件校验值")
+				return
+			}
+			g.asset(w, r, uid)
+			return
+		}
+		if r.URL.Path == "/catalog" && r.Method == http.MethodGet {
+			g.workspace(w, r, uid, "/v1/repositories")
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/git/") {
+			g.repo(w, r, uid, r.URL.Path)
+			return
+		}
+		if !keyPattern.MatchString(key) {
+			http.Error(w, "invalid key", 403)
+			return
+		}
+		room := uid + "/" + key
+		g.mu.Lock()
+		peer := g.rooms[room]
+		if r.Method == "POST" && r.URL.Path == "/publish" {
+			defer g.mu.Unlock()
+			if peer != nil && peer != s && !peer.IsClosed() {
+				http.Error(w, "busy", 409)
+				return
+			}
+			if g.rooms[published] == s {
+				delete(g.rooms, published)
+			}
+			published = room
+			g.rooms[room] = s
+			w.WriteHeader(204)
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/unpublish" {
+			if peer == s {
+				delete(g.rooms, room)
+			}
+			g.mu.Unlock()
+			w.WriteHeader(204)
+			return
+		}
+		g.mu.Unlock()
+		if peer == nil || peer == s || peer.IsClosed() {
+			http.Error(w, "service offline", 503)
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/check" {
+			w.WriteHeader(204)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/use/") {
+			http.NotFound(w, r)
+			return
+		}
+		link.Proxy(w, r, peer.Transport, "link", strings.TrimPrefix(r.URL.Path, "/use"), key)
+	}))
+}
+
+// The NAS identity always comes from the verified gateway connection.
 func (g *Gateway) repo(w http.ResponseWriter, r *http.Request, uid, path string) {
-	route := strings.TrimPrefix(path, link.Repo)
+	owner, name, route, valid := link.GitPath(path)
+	if path == "/meta" {
+		name, route, valid = "probe", "/meta", true
+	}
+	if !valid {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(route, "/info/lfs/") {
+		g.lfs(w, r, uid, owner, name, route)
+		return
+	}
 	switch route {
 	case "/info/refs":
 		if r.Method != "GET" {
@@ -164,36 +247,42 @@ func (g *Gateway) repo(w http.ResponseWriter, r *http.Request, uid, path string)
 		http.NotFound(w, r)
 		return
 	}
-	lock, _ := g.repos.LoadOrStore(uid, new(sync.Mutex))
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
-	root := filepath.Join(g.root, uid)
-	dir := filepath.Join(root, "probe.git")
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
-		repo, initErr := git.PlainInit(dir, true, git.WithDefaultBranch("refs/heads/main"))
-		if initErr != nil {
-			http.Error(w, "测试仓库初始化失败", 500)
+	legacy := owner == ""
+	if legacy {
+		owner = uid
+	}
+	root := filepath.Join(g.root, owner)
+	dir := filepath.Join(root, name+".git")
+	if _, e := os.Lstat(dir); name == "probe" && legacy && os.IsNotExist(e) {
+		unlock := g.lockRepo(uid, name, true)
+		err := ensureProbe(root)
+		unlock()
+		if err != nil {
+			http.Error(w, "仓库读取失败", 500)
 			return
 		}
-		// Bound CPU when cloning several large binary blobs from a low-power NAS.
-		cfg, cfgErr := repo.Config()
-		if cfgErr == nil {
-			cfg.Pack.Window = 0
-			cfgErr = repo.SetConfig(cfg)
-		}
-		_ = repo.Close()
-		if cfgErr != nil {
-			http.Error(w, "仓库配置失败", 500)
-			return
-		}
+	}
+	defer g.lockRepo(owner, name, route == "/git-receive-pack")()
+	role := roleFor(dir, owner, uid)
+	if role == "" {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := readInfo(dir)
+	if err != nil || info.State == "trash" {
+		http.NotFound(w, r)
+		return
+	}
+	if (info.State == "archived" || !canPush(role) || (info.Protected && g.gitBin == "")) && (route == "/git-receive-pack" || (route == "/info/refs" && r.URL.Query().Get("service") == "git-receive-pack")) {
+		http.Error(w, "Repository archived or read-only", 403)
+		return
 	}
 	if path == "/meta" {
 		g.metadata(w, dir, uid)
 		return
 	}
 	req := r.Clone(r.Context())
-	req.URL.Path = "/probe.git" + route
+	req.URL.Path = "/" + name + ".git" + route
 	req.URL.RawPath = ""
 	req.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 	req.Header = make(http.Header)
@@ -203,6 +292,10 @@ func (g *Gateway) repo(w http.ResponseWriter, r *http.Request, uid, path string)
 		}
 	}
 	// Authentication has already completed on the local fnOS gateway socket.
+	if g.gitBin != "" {
+		g.nativeGit(w, req, dir, route, info)
+		return
+	}
 	req.Header.Set("Authorization", "FnOS UID-"+uid)
 	b := backend.New(transport.NewFilesystemLoader(osfs.New(root), false))
 	b.ServeHTTP(w, req)

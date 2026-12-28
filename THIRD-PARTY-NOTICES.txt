@@ -1,4 +1,4 @@
-FnGit Link 0.1.0
+FnGit Link 0.4.2-1
 Third-party software notices
 
 Go go1.26.12
@@ -1553,3 +1553,10 @@ implementation of Go constitutes direct or contributory patent
 infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
+
+
+Microsoft Edge WebView2 SDK 1.0.2903.40 (x64)
+Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.Wpf.dll, WebView2Loader.dll
+Copyright Microsoft Corporation. All rights reserved.
+https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40/license
+The Microsoft Edge WebView2 Runtime is installed separately.

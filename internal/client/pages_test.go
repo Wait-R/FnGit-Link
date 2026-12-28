@@ -1,15 +1,19 @@
 package client
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"fngitlink/internal/gateway"
 	"fngitlink/internal/link"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,15 +27,63 @@ func TestPageScripts(t *testing.T) {
 	if exec.Command(node, "-e", "process.exit(Number(process.versions.node.split('.')[0]) < 24 ? 1 : 0)").Run() != nil {
 		t.Skip("optional script integration test requires Node.js 24+")
 	}
+	for _, mode := range []string{"direct", "rewritten", "poll"} {
+		t.Run(mode, func(t *testing.T) { testPages(t, node, mode) })
+	}
+}
+
+func testPages(t *testing.T, node, mode string) {
 	root := gateway.New(t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Trim-Userid", "1000")
+		if mode != "direct" {
+			r.Host = "proxy.internal"
+		}
+		if mode == "poll" && r.URL.Path == link.Base+"/link" {
+			http.Error(w, "WebSocket unavailable", 502)
+			return
+		}
 		root.ServeHTTP(w, r)
 	}))
 	defer server.Close()
 	_, first := local(t)
 	_, second := local(t)
+	ack := make(chan struct{}, 1)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: ready\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-ack:
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			case <-time.After(6 * time.Second):
+				t.Error("browser transport buffered SSE")
+			}
+			return
+		}
+		if r.URL.Path == "/ack" {
+			ack <- struct{}{}
+			w.WriteHeader(204)
+			return
+		}
+		if r.URL.Path == "/echo" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			fmt.Fprint(w, strings.Repeat("z", 2<<20))
+			return
+		}
+		if r.URL.Path == "/duplex" {
+			ctrl := http.NewResponseController(w)
+			if err := ctrl.EnableFullDuplex(); err != nil {
+				t.Error(err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			if _, err := io.Copy(w, r.Body); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path != "/v1/models" {
 			http.NotFound(w, r)
 			return
@@ -40,12 +92,37 @@ func TestPageScripts(t *testing.T) {
 	}))
 	defer service.Close()
 	providerPort := service.Listener.Addr().(*net.TCPAddr).Port
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "testdata/pages.mjs", server.URL+link.Base+"/", first, second, strconv.Itoa(providerPort), strconv.Itoa(freePort(t)))
-	result, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("script integration failed %v %s", err, result)
+	cmd := exec.CommandContext(ctx, node, "testdata/pages.mjs", server.URL+link.Base+"/", first, second, strconv.Itoa(providerPort), strconv.Itoa(freePort(t)), mode)
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	out, err := cmd.StdoutPipe()
+	must(t, err)
+	in, err := cmd.StdinPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	defer func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	lines := bufio.NewScanner(out)
+	ready := false
+	for lines.Scan() {
+		if lines.Text() == "READY" {
+			ready = true
+			if mode == "poll" {
+				verifyGit(t, first, second, "")
+			}
+			must(t, in.Close())
+		} else {
+			t.Log(lines.Text())
+		}
 	}
-	t.Logf("%s", result)
+	must(t, lines.Err())
+	if err := cmd.Wait(); err != nil || !ready {
+		t.Fatalf("script integration failed %v %s", err, log.String())
+	}
 }

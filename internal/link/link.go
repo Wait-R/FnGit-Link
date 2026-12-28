@@ -26,6 +26,13 @@ type Socket struct {
 }
 
 func Connect(c *websocket.Conn, client bool) (*Socket, error) {
+	wrap := websocket.NetConn(context.Background(), c, websocket.MessageBinary)
+	c.SetReadLimit(4 << 20)
+	return ConnectStream(wrap, client)
+}
+
+// ConnectStream runs the same Git and HTTP multiplexer on either verified transport.
+func ConnectStream(wrap io.ReadWriteCloser, client bool) (*Socket, error) {
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
 	cfg.KeepAliveInterval = 18 * time.Second
@@ -33,15 +40,13 @@ func Connect(c *websocket.Conn, client bool) (*Socket, error) {
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 15 * time.Second
 	cfg.MaxStreamWindowSize = 2 << 20
-	wrap := websocket.NetConn(context.Background(), c, websocket.MessageBinary)
-	c.SetReadLimit(4 << 20)
 	open := yamux.Server
 	if client {
 		open = yamux.Client
 	}
 	s, err := open(wrap, cfg)
 	if err != nil {
-		c.CloseNow()
+		wrap.Close()
 		return nil, err
 	}
 	tr := &http.Transport{DisableCompression: true, DisableKeepAlives: true, ResponseHeaderTimeout: 15 * time.Minute,
@@ -102,12 +107,19 @@ func Proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 			for _, k := range []string{"Cookie", "Referer", "Origin", "X-Trim-Userid", "X-Trim-Username", "X-Trim-Isadmin", ShareHeader} {
 				p.Out.Header.Del(k)
 			}
+			for k := range p.Out.Header {
+				if strings.HasPrefix(strings.ToLower(k), "x-trim-") {
+					p.Out.Header.Del(k)
+				}
+			}
 			if key != "" {
 				p.Out.Header.Set(ShareHeader, key)
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("Set-Cookie")
+			res.Header.Del("Clear-Site-Data")
+			res.Header.Del("Service-Worker-Allowed")
 			res.Header.Del("Access-Control-Allow-Origin")
 			res.Header.Set("X-Content-Type-Options", "nosniff")
 			res.Header.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")

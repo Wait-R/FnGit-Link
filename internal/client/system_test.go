@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"fngitlink/internal/gateway"
@@ -51,7 +52,12 @@ func local(t *testing.T) (*Client, string) {
 }
 func pair(t *testing.T, srv *httptest.Server, uid string) (*Client, string) {
 	t.Helper()
+	return pairWithStorage(t, srv, uid, "")
+}
+func pairWithStorage(t *testing.T, srv *httptest.Server, uid, storage string) (*Client, string) {
+	t.Helper()
 	c, base := local(t)
+	c.SetStorage(storage)
 	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", srv.URL, link.Base)
 	req, e := http.NewRequest("POST", base+"/api", strings.NewReader(payload))
 	must(t, e)
@@ -70,8 +76,8 @@ func pair(t *testing.T, srv *httptest.Server, uid string) (*Client, string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	// Emulate two browser WebSockets. Only this loopback test harness supplies the fnOS identity.
-	dial := func(address string, headers http.Header) *websocket.Conn {
-		ws, r, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(address, "http"), &websocket.DialOptions{HTTPHeader: headers})
+	dial := func(address string, headers http.Header, protocols ...string) *websocket.Conn {
+		ws, r, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(address, "http"), &websocket.DialOptions{HTTPHeader: headers, Subprotocols: protocols})
 		if err != nil {
 			if r != nil {
 				t.Log(r.Status)
@@ -82,7 +88,17 @@ func pair(t *testing.T, srv *httptest.Server, uid string) (*Client, string) {
 		t.Cleanup(func() { ws.CloseNow() })
 		return ws
 	}
-	a := dial(srv.URL+link.Base+"/link", http.Header{"Origin": {srv.URL}, "X-Trim-Userid": {uid}})
+	open, err := http.NewRequest("POST", srv.URL+link.Base+"/bridge/ticket", nil)
+	must(t, err)
+	open.Header.Set("Origin", srv.URL)
+	open.Header.Set("X-FnGit-Origin", srv.URL)
+	open.Header.Set("X-Trim-Userid", uid)
+	info, err := http.DefaultClient.Do(open)
+	must(t, err)
+	defer info.Body.Close()
+	var token struct{ ID string }
+	must(t, json.NewDecoder(info.Body).Decode(&token))
+	a := dial(srv.URL+link.Base+"/link", http.Header{"Origin": {srv.URL}, "X-Trim-Userid": {uid}}, "fngit-v1", token.ID)
 	b := dial(base+"/pair", http.Header{"Origin": {srv.URL}})
 	must(t, b.Write(ctx, websocket.MessageText, []byte(ticket)))
 	relay := func(src, dst *websocket.Conn) {
@@ -191,6 +207,94 @@ func TestService(t *testing.T) {
 		t.Fatal("listener stayed up after stop")
 	}
 }
+
+// The service sends the first response before the caller has finished writing.
+// Wait for that response before releasing the tail, so a premature body drain
+// cannot pass by luck even when the entire test runs over loopback.
+func TestStreamingUploadAndResponse(t *testing.T) {
+	t.Run("known length", func(t *testing.T) { verifyDuplex(t, true) })
+	t.Run("chunked", func(t *testing.T) { verifyDuplex(t, false) })
+}
+
+func verifyDuplex(t *testing.T, knownLength bool) {
+	srv := nas(t)
+	provider, _ := pair(t, srv, "1000")
+	caller, _ := pair(t, srv, "1000")
+	data := make([]byte, 2<<20)
+	rand.Read(data)
+	const tail = 64 << 10
+	prefix := len(data) - tail
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controller := http.NewResponseController(w)
+		if err := controller.EnableFullDuplex(); err != nil {
+			t.Error(err)
+			return
+		}
+		first := make([]byte, prefix)
+		if _, err := io.ReadFull(r.Body, first); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.Write(first); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := controller.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := io.Copy(w, r.Body); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer model.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	must(t, provider.start(ctx, "publish", model.Listener.Addr().(*net.TCPAddr).Port, ""))
+	defer provider.stop()
+	port := freePort(t)
+	must(t, caller.start(ctx, "use", port, provider.status().Key))
+	defer caller.stop()
+	rd, wr := io.Pipe()
+	defer wr.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/echo", rd)
+	must(t, err)
+	if knownLength {
+		req.ContentLength = int64(len(data))
+	}
+	ack := make(chan struct{})
+	sent := make(chan error, 1)
+	go func() {
+		_, err := wr.Write(data[:prefix])
+		if err == nil {
+			select {
+			case <-ack:
+				_, err = wr.Write(data[prefix:])
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+		}
+		wr.CloseWithError(err)
+		sent <- err
+	}()
+	resp, err := http.DefaultClient.Do(req)
+	must(t, err)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.Status)
+	}
+	got := make([]byte, prefix)
+	_, err = io.ReadFull(resp.Body, got)
+	must(t, err)
+	close(ack)
+	rest, err := io.ReadAll(resp.Body)
+	must(t, err)
+	must(t, <-sent)
+	if !bytes.Equal(got, data[:prefix]) || !bytes.Equal(rest, data[prefix:]) {
+		t.Fatalf("corrupted duplex echo (%d of %d bytes)", len(got)+len(rest), len(data))
+	}
+}
+
 func TestBoundaries(t *testing.T) {
 	srv := nas(t)
 	_, helper := local(t)
@@ -237,6 +341,12 @@ func TestGit(t *testing.T) {
 	srv := nas(t)
 	_, a := pair(t, srv, "1000")
 	_, b := pair(t, srv, "1000")
+	_, other := pair(t, srv, "1001")
+	verifyGit(t, a, b, other)
+}
+
+func verifyGit(t *testing.T, a, b, other string) {
+	t.Helper()
 	dir := t.TempDir()
 	run := func(where string, args ...string) string {
 		t.Helper()
@@ -275,14 +385,17 @@ func TestGit(t *testing.T) {
 	if run(one, "rev-parse", "HEAD") != run(two, "rev-parse", "HEAD") {
 		t.Fatal("different heads")
 	}
-	_, other := pair(t, srv, "1001")
-	if out := run(dir, "ls-remote", other+link.Repo); out != "" {
-		t.Fatalf("different UID sees refs: %s", out)
+	if other != "" {
+		if out := run(dir, "ls-remote", other+link.Repo); out != "" {
+			t.Fatalf("different UID sees refs: %s", out)
+		}
 	}
 	if os.Getenv("FNGIT_LARGE") == "1" {
 		data := make([]byte, 7<<20)
+		var hashes [15][sha256.Size]byte
 		for i := range 15 {
 			rand.Read(data)
+			hashes[i] = sha256.Sum256(data)
 			must(t, os.WriteFile(filepath.Join(one, fmt.Sprintf("%02d.bin", i)), data, 0600))
 		}
 		run(one, "add", ".")
@@ -291,11 +404,17 @@ func TestGit(t *testing.T) {
 		run(one, "push")
 		t.Log("push done; re-cloning")
 		three := clone(b, "large")
-		got, e := os.ReadFile(filepath.Join(three, "14.bin"))
-		must(t, e)
-		if !bytes.Equal(got, data) || run(three, "rev-parse", "HEAD") != run(one, "rev-parse", "HEAD") {
-			t.Fatal("large file mismatch")
+		for i, want := range hashes {
+			got, e := os.ReadFile(filepath.Join(three, fmt.Sprintf("%02d.bin", i)))
+			must(t, e)
+			if sha256.Sum256(got) != want {
+				t.Fatalf("bad file %02d.bin", i)
+			}
+		}
+		if run(three, "rev-parse", "HEAD") != run(one, "rev-parse", "HEAD") {
+			t.Fatal("different large commit")
 		}
 		run(three, "fsck", "--full")
+		t.Log("verified all 15 SHA-256 digests and git fsck")
 	}
 }

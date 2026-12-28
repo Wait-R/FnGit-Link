@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bufio"
+	"crypto/rand"
+	_ "embed"
 	"flag"
 	"fmt"
 	"fngitlink/internal/client"
@@ -9,14 +12,21 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 )
 
+//go:embed linux.py
+var linuxUI string
+
 func main() {
 	port := flag.Int("port", 19540, "local management port")
 	noOpen := flag.Bool("no-open", false, "do not open a browser")
+	desktop := flag.Bool("desktop", false, "use the desktop IPC channel")
+	silent := flag.Bool("silent", false, "start the Linux desktop minimized")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		fmt.Println("Invalid port")
@@ -30,13 +40,51 @@ func main() {
 	}
 	c := client.New(addr)
 	defer c.Close()
-	srv := http.Server{Handler: c, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		fmt.Println("Cannot open user configuration directory")
+		return
+	}
+	if private := os.Getenv("FNGIT_CONFIG_HOME"); private != "" {
+		config = private
+	}
+	c.SetStorage(filepath.Join(config, "FnGitLink", "forwards", strconv.Itoa(*port)))
+	key := ""
+	if *desktop || (runtime.GOOS == "linux" && !*noOpen) {
+		key = rand.Text()
+	}
+	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if key != "" && (r.URL.Path == "/" || (r.URL.Path == "/api" && r.Header.Get("X-FnGit-Desktop") != key)) {
+			http.Error(w, "Use FnGit Link Desktop", 403)
+			return
+		}
+		c.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() { <-sig; srv.Close() }()
 	page := "http://" + addr + "/"
-	fmt.Printf("FnGit Link 0.1   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
-	if !*noOpen {
+	if *desktop {
+		fmt.Println("READY " + key)
+		go func() { _, _ = bufio.NewReader(os.Stdin).ReadByte(); srv.Close() }()
+	} else if runtime.GOOS == "linux" && !*noOpen {
+		exe, _ := os.Executable()
+		cmd := exec.Command("python3", "-c", linuxUI, addr, exe, strconv.FormatBool(*silent))
+		cmd.Stderr = os.Stderr
+		stdin, err := cmd.StdinPipe()
+		if err != nil || cmd.Start() != nil {
+			fmt.Fprintln(os.Stderr, "请安装 Python 3 和 Tk，或用 -no-open 启动网页控制台。")
+			return
+		}
+		fmt.Fprintln(stdin, key)
+		stdin.Close()
+		go func() {
+			if cmd.Wait() != nil {
+				fmt.Fprintln(os.Stderr, "请检查 Python Tk 和桌面环境。")
+			}
+			srv.Close()
+		}()
+	} else if !*noOpen {
 		var cmd *exec.Cmd
 		if runtime.GOOS == "windows" {
 			cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", page)
@@ -46,6 +94,8 @@ func main() {
 		if err = cmd.Start(); err != nil {
 			fmt.Println("Open the local URL above in a browser.")
 		}
+	} else {
+		fmt.Printf("Fn统一网关 0.4.2-1   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
 	}
 	if err = srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Println(err)

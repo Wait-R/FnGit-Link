@@ -1,7 +1,7 @@
 {
   ".url": {
     "fngitlink.main": {
-      "title": "FnGit Link 验证",
+      "title": "FnGit Link",
       "icon": "images/icon_{0}.png",
       "type": "url",
       "protocol": "",

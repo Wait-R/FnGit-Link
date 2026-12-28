@@ -1,4 +1,4 @@
-// Package client hosts the local-only FnGit Link console and a single HTTP mapping.
+// Package client hosts the local-only FnGit Link console and account-scoped HTTP services.
 package client
 
 import (
@@ -29,6 +29,10 @@ var validKey = regexp.MustCompile("^[A-Z2-7]{26}$")
 var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
+	Offer    string
+	Forwards []Forward
+	Warning  string
+	Ready    bool
 	Online   bool
 	Origin   string
 	Mode     string
@@ -37,26 +41,30 @@ type Status struct {
 	Requests int64
 }
 type Client struct {
-	addr     string
-	actions  sync.Mutex
-	mu       sync.RWMutex
-	peer     *link.Socket
-	ticket   string
-	origin   string
-	mode     string
-	port     int
-	key      string
-	listener *http.Server
-	live     context.Context
-	stopLive context.CancelFunc
-	count    atomic.Int64
+	offer      string
+	waitUntil  time.Time
+	fwd        forwarding
+	addr       string
+	actions    sync.Mutex
+	downloadMu sync.Mutex
+	mu         sync.RWMutex
+	peer       *link.Socket
+	ticket     string
+	origin     string
+	mode       string
+	port       int
+	key        string
+	listener   *http.Server
+	live       context.Context
+	stopLive   context.CancelFunc
+	count      atomic.Int64
 }
 
 func New(addr string) *Client { return &Client{addr: addr} }
 func (c *Client) status() Status {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	st := Status{Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
+	st := Status{Offer: c.offer, Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
 	if c.mode == "publish" {
 		st.Key = c.key
 	}
@@ -95,9 +103,44 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		w.Write(console)
+	case path == "/device" && r.Method == "GET":
+		// Linux's system browser only supplies its own HTTPS origin. This endpoint
+		// is disarmed by default. A native confirmation is required before pairing.
+		origin, err := originOf(r.Header.Get("Origin"))
+		if err != nil || !strings.HasPrefix(origin, "https://") || origin != r.Header.Get("Origin") {
+			http.Error(w, "HTTPS origin required", 403)
+			return
+		}
+		c.mu.Lock()
+		if time.Now().After(c.waitUntil) || c.offer != "" || c.peer != nil {
+			c.mu.Unlock()
+			http.Error(w, "not waiting", 403)
+			return
+		}
+		until := c.waitUntil
+		c.mu.Unlock()
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{origin}})
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		c.mu.Lock()
+		if c.waitUntil == until && c.offer == "" && c.peer == nil && time.Now().Before(until) {
+			c.offer = origin
+		}
+		c.mu.Unlock()
 	case path == "/pair" && r.Method == "GET":
 		c.accept(w, r)
-	case strings.HasPrefix(path, link.Repo+"/") && link.NoBrowser(r):
+	case strings.HasPrefix(path, "/f/"):
+		c.consumeForward(w, r)
+	case strings.HasPrefix(path, "/git/") && link.NoBrowser(r):
+		if r.Method == "POST" && r.ProtoMajor == 1 {
+			_ = http.NewResponseController(w).EnableFullDuplex()
+		}
+		if _, _, _, ok := link.GitPath(path); !ok {
+			http.NotFound(w, r)
+			return
+		}
 		c.mu.RLock()
 		s := c.peer
 		c.mu.RUnlock()
@@ -105,6 +148,8 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "FnGit Link offline. Reconnect in your browser.", 503)
 			return
 		}
+		r.Header.Set("X-FnGit-Loopback", c.addr)
+		r.Header.Del("Authorization")
 		link.Proxy(w, r, s.Transport, "link", path, "")
 	case path == "/api":
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+c.addr || r.Header.Get("X-FnGit-UI") != "1" {
@@ -112,11 +157,18 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var in struct {
-			Action, URL, Key string
-			Port             int
+			Action, URL, Key, ID, Name, Target string
+			Owner, Tag, File, Digest, Origin   string
+			Enabled                            bool
+			Port                               int
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
+			return
+		}
+		// Never hold the control mutex through a long attachment download.
+		if in.Action == "release-files" || in.Action == "release-file" {
+			c.releaseTransfer(w, r, in.Action, in.Origin, in.Owner, in.Name, in.Tag, in.File, in.Digest)
 			return
 		}
 		c.actions.Lock()
@@ -125,6 +177,49 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var err error
 		switch in.Action {
 		case "status":
+		case "validate":
+			value, e := originOf(in.URL)
+			if e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(Status{Origin: value})
+			return
+		case "catalog":
+			c.mu.RLock()
+			peer := c.peer
+			c.mu.RUnlock()
+			if peer == nil || peer.IsClosed() {
+				http.Error(w, "请先连接飞牛", 503)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://link/catalog", nil)
+			result, e := peer.Transport.RoundTrip(req)
+			if e != nil {
+				http.Error(w, "无法读取仓库列表", 502)
+				return
+			}
+			defer result.Body.Close()
+			if result.StatusCode != 200 {
+				http.Error(w, "请检查飞牛应用版本", 502)
+				return
+			}
+			var catalog json.RawMessage
+			if json.NewDecoder(http.MaxBytesReader(w, result.Body, 4<<20)).Decode(&catalog) != nil {
+				http.Error(w, "仓库列表无效", 502)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(catalog)
+			return
+		case "wait-device":
+			c.disconnect()
+			c.mu.Lock()
+			c.waitUntil = time.Now().Add(5 * time.Minute)
+			c.mu.Unlock()
 		case "connect":
 			var origin string
 			if origin, err = originOf(in.URL); err == nil {
@@ -138,6 +233,8 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "disconnect":
 			c.disconnect()
+		case "forward-add", "forward-toggle", "forward-delete", "forward-list":
+			err = c.changeForward(r.Context(), in.Action, in.ID, in.Name, in.Target, in.Enabled)
 		case "stop":
 			c.stop()
 		case "publish", "use":
@@ -150,10 +247,12 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		st := c.status()
+		c.forwardStatus(&st)
 		json.NewEncoder(w).Encode(struct {
 			Status
 			Redirect string
-		}{c.status(), redirect})
+		}{st, redirect})
 	default:
 		http.NotFound(w, r)
 	}
@@ -187,19 +286,24 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 	if err := s.Call(context.Background(), "/ready", ""); err != nil {
 		return
 	}
+	c.actions.Lock()
 	c.mu.Lock()
 	if ticket != c.ticket || c.peer != nil {
 		c.mu.Unlock()
+		c.actions.Unlock()
 		return
 	}
 	c.peer = s
 	c.mu.Unlock()
+	_ = c.refreshForwards(context.Background(), s)
+	c.actions.Unlock()
 	defer func() {
 		c.actions.Lock()
 		defer c.actions.Unlock()
 		c.mu.Lock()
 		if c.peer == s {
 			c.peer = nil
+			c.clearForwardsLocked()
 			c.clearLocked()
 		}
 		c.mu.Unlock()
@@ -225,7 +329,10 @@ func (c *Client) disconnect() {
 	s := c.peer
 	c.peer = nil
 	c.ticket = ""
+	c.offer = ""
+	c.waitUntil = time.Time{}
 	c.origin = ""
+	c.clearForwardsLocked()
 	c.clearLocked()
 	c.mu.Unlock()
 	if s != nil {
@@ -300,6 +407,15 @@ func (c *Client) start(ctx context.Context, mode string, port int, key string) e
 				http.Error(w, "local API clients only", 403)
 				return
 			}
+			// Some HTTP services reply while the client is still uploading. On
+			// persistent HTTP/1 connections net/http otherwise drains the tail
+			// of the request before flushing, racing the proxy's request writer.
+			if r.ContentLength != 0 && r.ProtoMajor == 1 {
+				if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+					http.Error(w, "streaming request unavailable", http.StatusInternalServerError)
+					return
+				}
+			}
 			c.count.Add(1)
 			link.Proxy(w, r, s.Transport, "link", "/use"+r.URL.Path, key)
 		})}
@@ -327,6 +443,13 @@ func (c *Client) start(ctx context.Context, mode string, port int, key string) e
 	return nil
 }
 func (c *Client) provide(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/f/") {
+		id, _ := link.ForwardPath(r.URL.Path)
+		if id == r.Header.Get(link.ShareHeader) {
+			c.provideForward(w, r)
+			return
+		}
+	}
 	c.mu.RLock()
 	mode, key, port, live := c.mode, c.key, c.port, c.live
 	c.mu.RUnlock()
