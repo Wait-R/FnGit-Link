@@ -437,6 +437,25 @@ namespace FnGit {
     if(!File.Exists(Path.Combine(Program.Home,"Orchid","README.md")))throw new Exception("README missing");
     Label("GitTip").Text="已完成测试克隆，README.md 校验通过。";Visible("Folder",false);
     RenderPreview("Git");
+    await Diagnose(Path.Combine(Program.Home,"Orchid"));
+    string report=Label("Report").Text;
+    if(!report.Contains("WebSocket")||!report.Contains("已映射至当前助手")||report.Contains(url)||report.Contains("Orchid")||report.Contains(Program.Home))throw new Exception("通道或仓库诊断不符");
+    Select("Diagnostics");RenderPreview("Diagnostics");
+    if(Environment.GetEnvironmentVariable("FNGIT_TEST_TASKS")=="1"){
+     var list=await Api(new{action="release-files",Origin=url,Owner="1000",Name="Orchid"});
+     var items=new System.Collections.Generic.List<object>();
+     foreach(var file in list.Releases[0].Files)items.Add(new{File=file.Name,Digest=file.SHA256,Size=file.Size});
+     var dst=Directory.CreateDirectory(Path.Combine(Program.Home,"downloads"));
+     var tasks=await Api(new{action="task-add",Session=list.Session,Origin=url,Owner="1000",Name="Orchid",Tag="v1",Folder=dst.FullName,Items=items});
+     for(int i=0;i<80&&Array.Exists(tasks.Tasks,row=>row.State!="已完成");i++){
+      await Task.Delay(100);tasks=await Api(new{action="task-list"});
+     }
+     ShowTasks(tasks);Select("Tasks");
+     if(tasks.Tasks.Length!=2||SelectedTask==null||!B("ShowTask").IsEnabled)throw new Exception("任务列表不完整");
+     foreach(var row in tasks.Tasks){
+      if(row.State!="已完成"||File.ReadAllText(row.Path)!=row.File||row.Done!=row.Size)throw new Exception("下载或校验异常 "+row.Problem);
+     }
+    }
     if(!IsEntry("https://fnos.net/test-device")||IsEntry("https://fnos.net.attacker.invalid/test-device")||IsEntry("https://fnos.net/test?x"))throw new Exception("Entry validation failed");
     if(!state.Ready)throw new Exception("forwarding unavailable");
     Render(await Api(new{action="forward-add",target="http://127.0.0.1：1234/v1",name="LM Studio"}));

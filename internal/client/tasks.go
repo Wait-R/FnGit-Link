@@ -207,7 +207,8 @@ func (q *downloadQueue) change(action string, in taskRequest) error {
 	if err := next.save(); err != nil {
 		return errors.New("无法保存下载记录，请检查配置目录")
 	}
-	*q = next
+	// 运行中的下载会无锁读取固定的连接和来源，不要整份覆盖队列。
+	q.Tasks, q.Limit, q.Auto = next.Tasks, next.Limit, next.Auto
 	if stop != nil {
 		stop.cancel()
 	}

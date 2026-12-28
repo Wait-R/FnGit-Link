@@ -6,6 +6,8 @@
 
 ### 0.4.3 变更
 
+- Windows 专项测试需先用 `build.ps1` 构建当前助手，再执行 `go test -tags desktoptest -run TestWindowsDesktop ./internal/client -count=1 -v`。测试只用回环服务、临时配置和临时仓库。真实 FN Connect 已验证部分项目，边界见 0.4.3 验收记录。
+
 - 连接诊断见 `internal/client/diagnostics.go`，利用现有 `/ready` 和复用通道计数。服务端在成功探测时返回通道类型，兼容缺少该响应头的旧版。诊断文本使用固定文案，切勿拼接命令输出、用户路径、异常原文或 URL。
 
 - `internal/client/tasks.go` 在桌面专用接口中按设备、登录地址、账号和端口分开保存队列。控制操作、最终发布由 `actions` 串行化，网络传输并行。缓存按文件互斥，清理跳过活跃文件。UI 入口为 `desktop/Tasks.cs` 和 `cmd/helper/linux.py`。回归执行 `go test -race ./internal/client -run TestTask -count=2`。

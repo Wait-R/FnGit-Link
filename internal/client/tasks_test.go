@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -102,6 +103,13 @@ func TestTaskCenter(t *testing.T) {
 	for _, row := range out.Tasks[:2] {
 		got, e := os.ReadFile(row.Path)
 		must(t, e)
+		if runtime.GOOS == "windows" {
+			mark, e := os.ReadFile(row.Path + ":Zone.Identifier")
+			must(t, e)
+			if !bytes.Contains(mark, []byte("ZoneId=3")) {
+				t.Fatal("Windows 来源标记丢失")
+			}
+		}
 		if !bytes.Equal(got, data) {
 			t.Fatal("附件内容不符")
 		}
