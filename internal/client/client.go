@@ -29,16 +29,17 @@ var validKey = regexp.MustCompile("^[A-Z2-7]{26}$")
 var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
-	Offer    string
-	Forwards []Forward
-	Warning  string
-	Ready    bool
-	Online   bool
-	Origin   string
-	Mode     string
-	Port     int
-	Key      string
-	Requests int64
+	Generation uint64
+	Offer      string
+	Forwards   []Forward
+	Warning    string
+	Ready      bool
+	Online     bool
+	Origin     string
+	Mode       string
+	Port       int
+	Key        string
+	Requests   int64
 }
 type Client struct {
 	offer       string
@@ -57,6 +58,7 @@ type Client struct {
 	traffic     *meter
 	paired      bool
 	reconnects  int
+	generation  uint64
 	lastFailure string
 	ticket      string
 	origin      string
@@ -73,7 +75,7 @@ func New(addr string) *Client { return &Client{addr: addr} }
 func (c *Client) status() Status {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	st := Status{Offer: c.offer, Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
+	st := Status{Generation: c.generation, Offer: c.offer, Online: c.peer != nil && !c.peer.IsClosed(), Origin: c.origin, Mode: c.mode, Port: c.port, Requests: c.count.Load()}
 	if c.mode == "publish" {
 		st.Key = c.key
 	}
@@ -320,6 +322,7 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.peer = s
+	c.generation++
 	c.traffic = traffic
 	if c.paired {
 		c.reconnects++

@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -58,6 +59,18 @@ func waitTask(t *testing.T, base string, condition func(taskResult) bool) taskRe
 	return last
 }
 
+func TestTaskResumeSpeed(t *testing.T) {
+	run := &taskRun{}
+	sink := taskSink{ctx: context.Background(), header: http.Header{}, w: io.Discard, run: run, size: 1024}
+	sink.header.Set("X-FnGit-Resumed", "800")
+	for _, size := range []int{512, 310, 202} {
+		_, err := sink.Write(make([]byte, size))
+		must(t, err)
+	}
+	if run.network.Load() != 224 || run.done.Load() != 1024 {
+		t.Fatal("重放缓存被算入网络速度")
+	}
+}
 func TestTaskCenter(t *testing.T) {
 	data := bytes.Repeat([]byte("test"), 1<<19)
 	f, member := newResumeFixture(t, data, "second.bin", "third.bin")
@@ -98,7 +111,10 @@ func TestTaskCenter(t *testing.T) {
 	if _, err := os.Stat(out.Tasks[0].Path); !os.IsNotExist(err) {
 		t.Fatal("暂停后发布了文件")
 	}
-	taskPost(t, base, "task-resume", first, 200)
+	resumed := taskPost(t, base, "task-resume", first, 200)
+	if resumed.Tasks[0].Done < out.Tasks[0].Done {
+		t.Fatal("恢复时错误显示进度归零")
+	}
 	c.workers.Wait()
 	for _, row := range out.Tasks[:2] {
 		got, e := os.ReadFile(row.Path)

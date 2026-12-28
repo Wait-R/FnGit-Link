@@ -15,7 +15,7 @@ address = sys.argv[1]
 token = sys.stdin.readline().strip()
 local = "http://" + address
 root = tk.Tk()
-root.title("Fn统一网关   ·   0.4.3")
+root.title("Fn统一网关   ·   0.4.3-1")
 root.minsize(740, 565)
 root.geometry("834x635")
 style = ttk.Style()
@@ -700,7 +700,13 @@ def handle(action, data, error):
         catalog(data["uid"], data["repositories"])
         return
     online = current.get("Online")
+    changed = data["Online"]!=online or data.get("Generation")!=current.get("Generation")
     current.update(data)
+    if changed:
+        report.set("连接状态已变化，请重新检查。")
+        copy_report.configure(state="disabled")
+        if tabs.select()==str(diagnostics):
+            diagnose()
     if data.get("Redirect"):
         webbrowser.open(data["Redirect"])
     if action == "wait-device":
@@ -721,9 +727,10 @@ def handle(action, data, error):
         message.set(data["Warning"])
     host.configure(state="disabled" if data["Online"] else "normal")
     status.set("● 已连接飞牛" if data["Online"] else "未连接")
-    if data["Online"] and not online:
+    if data["Online"] and changed:
+        catalog("", [])
         remember(entry, data["Origin"], True)
-        act("catalog")
+        task_action("catalog")
     if not data["Online"]:
         catalog("", [])
 

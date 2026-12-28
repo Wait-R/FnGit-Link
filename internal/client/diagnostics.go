@@ -157,5 +157,5 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 	if last == "" {
 		last = "本次连接未记录异常"
 	}
-	return fmt.Sprintf("Fn统一网关 0.4.3  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机 Git    %s\nGit LFS    %s\n仓库映射    %s\n最近异常    %s", state, active, reconnects, down, up, git, lfs, mapping, last)
+	return fmt.Sprintf("Fn统一网关 0.4.3-1  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机 Git    %s\nGit LFS    %s\n仓库映射    %s\n最近异常    %s", state, active, reconnects, down, up, git, lfs, mapping, last)
 }

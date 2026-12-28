@@ -39,9 +39,11 @@ type downloadTask struct {
 	Done, Speed, Seconds                       int64
 }
 type taskRun struct {
-	cancel context.CancelFunc
-	done   atomic.Int64
-	at     time.Time
+	cancel  context.CancelFunc
+	done    atomic.Int64
+	prefix  atomic.Int64
+	network atomic.Int64
+	at      time.Time
 }
 type downloadQueue struct {
 	Tasks                          []downloadTask
@@ -276,8 +278,8 @@ func (c *Client) taskAPI(w http.ResponseWriter, action string, in taskRequest) {
 		for i := range rows {
 			t := &rows[i]
 			if r := q.runs[t.ID]; r != nil {
-				t.Done = r.done.Load()
-				t.Speed = int64(float64(t.Done) / time.Since(r.at).Seconds())
+				t.Done = max(r.done.Load(), r.prefix.Load())
+				t.Speed = int64(float64(r.network.Load()) / time.Since(r.at).Seconds())
 				if t.Speed > 0 {
 					t.Seconds = (t.Size - t.Done + t.Speed - 1) / t.Speed
 				}
@@ -322,6 +324,9 @@ func (c *Client) schedule(q *downloadQueue) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		r := &taskRun{cancel: cancel, at: time.Now()}
+		if st, e := os.Lstat(releasePart(c.fwd.storage, q.origin, t.Owner, t.Name, t.Tag, t.File, t.Digest)); e == nil && usablePart(st) && st.Size() < t.Size {
+			r.prefix.Store(st.Size())
+		}
 		q.runs[t.ID] = r
 		t.State = "下载中"
 		c.workers.Add(1)
@@ -349,12 +354,20 @@ func (s *taskSink) Write(b []byte) (int, error) {
 	if s.ctx.Err() != nil {
 		return 0, s.ctx.Err()
 	}
-	if s.run.done.Load()+int64(len(b)) > s.size {
+	written := s.run.done.Load()
+	if written == 0 {
+		// 等待飞牛确认范围时保留原进度；若退回整文件，按实际响应从零开始。
+		resumed, _ := strconv.ParseInt(s.header.Get("X-FnGit-Resumed"), 10, 64)
+		s.run.prefix.Store(resumed)
+	}
+	if written+int64(len(b)) > s.size {
 		return 0, io.ErrShortWrite
 	}
 	n, e := s.w.Write(b)
 	s.diskErr = e
 	s.run.done.Add(int64(n))
+	// 重放的缓存只参与摘要校验和文件进度，不能计入网络速度。
+	s.run.network.Add(max(0, written+int64(n)-max(written, s.run.prefix.Load())))
 	return n, e
 }
 

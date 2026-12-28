@@ -54,6 +54,9 @@ func TestReleaseWeakNetwork(t *testing.T) {
 		f.request(t, base, "release-file", 503)
 	}
 	connectTestPeer(t, client, base, f.Origin, "1001", nil)
+	if client.status().Generation != 3 {
+		t.Fatal("重连未更新桌面连接状态")
+	}
 	f.checkSaved(t, base, len(data), offset)
 	f.verifyDownload(t, client, base, len(data), offset)
 	client.Close()

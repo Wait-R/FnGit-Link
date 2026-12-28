@@ -73,7 +73,7 @@ namespace FnGit {
   public string Warning;
   public Forward[] Forwards;
   public int Port;
-  public long Requests;
+  public long Requests,Generation;
   public Repo[] repositories;
  }
  internal partial class Desktop {
@@ -165,7 +165,12 @@ namespace FnGit {
    Label("Message").Text="";
   }
   void Render(Reply s){
-   bool changed=s.Online!=state.Online;
+   bool changed=s.Online!=state.Online||s.Generation!=state.Generation;
+   if(changed){
+    Label("Report").Text="连接状态已变化，请重新检查。";
+    B("CopyReport").IsEnabled=false;
+    if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)ShowTasks(new Reply());
+   }
    state=s;
    Label("Status").Text=s.Online?"●   已连接  ·  "+new Uri(s.Origin).Authority:session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
@@ -226,9 +231,14 @@ namespace FnGit {
   }
   async Task Poll(){
    try{
+    var previous=state;
     if(state.Online&&InForwards&&++refreshTicks%3==0)await RefreshLinks();
     else Render(await Api(new{action="status"}));
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)await ReadTasks();
+    if(state.Online&&(previous.Generation!=state.Generation||!previous.Online)){
+     if(Find<StackPanel>("GitPage").Visibility==Visibility.Visible)await Catalog();
+     if(Find<StackPanel>("DiagnosticsPage").Visibility==Visibility.Visible)await Diagnose("");
+    }
    }catch(Exception e){if(!quitting)Label("Message").Text=e.GetBaseException().Message;}
   }
   async Task Diagnose(string folder){
