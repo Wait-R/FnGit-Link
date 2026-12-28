@@ -92,17 +92,30 @@ var LocalTransport = &http.Transport{
 // Proxy never accepts the target host from an inbound request. The only possible
 // network destinations are a multiplexed peer or the provider's chosen loopback port.
 func Proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, path, key string) {
+	proxy(w, r, tr, host, path, key, "")
+}
+
+// 仅提供端需要在固定链接与本机服务的根路径之间转换。
+func ProxyService(w http.ResponseWriter, r *http.Request, host string) {
+	id, path := ForwardPath(r.URL.Path)
+	proxy(w, r, LocalTransport, host, path, "", "/f/"+id)
+}
+
+func proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, path, key, mount string) {
 	if r.Method == http.MethodConnect || r.Header.Get("Upgrade") != "" || r.URL.IsAbs() || !strings.HasPrefix(path, "/") {
 		http.Error(w, "Only origin-form HTTP requests are supported", 400)
 		return
 	}
+	target := url.URL{Scheme: "http", Host: host, Path: path, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+	if mount != "" {
+		target.RawPath = strings.TrimPrefix(r.URL.EscapedPath(), mount)
+	} else if path == r.URL.Path {
+		target.RawPath = r.URL.RawPath
+	}
 	(&httputil.ReverseProxy{
 		Transport: tr, FlushInterval: -1,
 		Rewrite: func(p *httputil.ProxyRequest) {
-			p.Out.URL = &url.URL{Scheme: "http", Host: host, Path: path, RawQuery: r.URL.RawQuery}
-			if path == r.URL.Path {
-				p.Out.URL.RawPath = r.URL.RawPath
-			}
+			p.Out.URL = &target
 			p.Out.Host = host
 			for _, k := range []string{"Cookie", "Referer", "Origin", "X-Trim-Userid", "X-Trim-Username", "X-Trim-Isadmin", ShareHeader} {
 				p.Out.Header.Del(k)
@@ -117,6 +130,9 @@ func Proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
+			if mount != "" && res.StatusCode >= 300 && res.StatusCode < 400 {
+				serviceLocation(res.Header, &target, mount)
+			}
 			res.Header.Del("Set-Cookie")
 			res.Header.Del("Clear-Site-Data")
 			res.Header.Del("Service-Worker-Allowed")

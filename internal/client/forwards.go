@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -311,9 +312,33 @@ func (c *Client) forwardStatus(st *Status) {
 		}
 	}
 }
+
+// 部分原生客户端自动跟随重定向时附带 Referer。只接受同一回环链接，
+// 拒绝带浏览器来源或导航标记的请求。代理不会把 Referer 传给提供端。
+func fixedLinkRequest(r *http.Request, id string) bool {
+	refs := r.Header.Values("Referer")
+	if refs == nil {
+		return localAPIRequest(r)
+	}
+	if len(refs) != 1 || r.Header.Values("Sec-Fetch-Mode") != nil {
+		return false
+	}
+	ref, err := url.Parse(refs[0])
+	if err != nil || ref.Scheme != "http" || ref.Host != r.Host || ref.User != nil {
+		return false
+	}
+	prefix := "/f/" + id
+	if ref.Path != prefix && !strings.HasPrefix(ref.Path, prefix+"/") {
+		return false
+	}
+	check := r.Clone(r.Context())
+	check.Header.Del("Referer")
+	return localAPIRequest(check)
+}
+
 func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 	id, _ := link.ForwardPath(r.URL.Path)
-	if !validKey.MatchString(id) || !localAPIRequest(r) {
+	if !validKey.MatchString(id) || !fixedLinkRequest(r, id) {
 		http.Error(w, "local API clients only", 403)
 		return
 	}
@@ -333,7 +358,7 @@ func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 	link.Proxy(w, r, s.Transport, "link", r.URL.Path, "")
 }
 func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
-	id, path := link.ForwardPath(r.URL.Path)
+	id, _ := link.ForwardPath(r.URL.Path)
 	c.mu.RLock()
 	run := c.fwd.live[id]
 	c.mu.RUnlock()
@@ -346,5 +371,5 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	detach := context.AfterFunc(run.ctx, cancel)
 	defer detach()
 	run.requests.Add(1)
-	link.Proxy(w, r.WithContext(ctx), link.LocalTransport, run.target, path, "")
+	link.ProxyService(w, r.WithContext(ctx), run.target)
 }

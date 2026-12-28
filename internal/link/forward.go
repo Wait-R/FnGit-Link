@@ -1,6 +1,8 @@
 package link
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,4 +26,23 @@ func ValidLabel(s string) bool {
 func ForwardPath(path string) (string, string) {
 	id, tail, _ := strings.Cut(strings.TrimPrefix(path, "/f/"), "/")
 	return id, "/" + tail
+}
+
+// 以本机服务为基准解析相对跳转。只改写同一 HTTP 服务，不跟随重定向。
+func serviceLocation(header http.Header, base *url.URL, mount string) {
+	location := header.Get("Location")
+	if location == "" {
+		return
+	}
+	dest, err := base.Parse(location)
+	if err != nil || dest.Scheme != base.Scheme || dest.User != nil || dest.Opaque != "" {
+		return
+	}
+	if dest.Host != base.Host && !strings.EqualFold(dest.Host, "localhost:"+base.Port()) {
+		return
+	}
+	dest.Scheme, dest.Host = "", ""
+	dest.RawPath = mount + dest.EscapedPath()
+	dest.Path = mount + dest.Path
+	header.Set("Location", dest.String())
 }

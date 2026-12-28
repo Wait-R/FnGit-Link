@@ -6,6 +6,8 @@
 
 ### 0.4.3 变更
 
+- 0.4.3-1 将 HTTP 路径和同服务跳转处理限定在固定链接，未改 Git 路径。`TestForwardHTTP` 包含原生客户端跟随跳转、拒绝跨链接来源、编码路径和双工收发。
+
 - 0.4.3-1 助手按连接代次刷新仓库列表和诊断。任务中心区分已缓存进度与本轮网络接收量。飞牛端 0.4.3 已实机复测，沿用原配置、分区和应用数据目录。
 
 - `internal/gateway/sync_recovery.go` 统一计算下次运行时间，区分授权、限流和暂时失败。保留 `syncRuns` 去重和单仓库锁。写操作丢失响应时先重新读取远端并核对标记，避免直接重放 POST。使用 `go test -race ./internal/gateway -run 'TestSync|TestTwoWaySync' -count=1` 覆盖恢复路径。
