@@ -35,6 +35,17 @@ func TestWindowsDesktop(t *testing.T) {
 		g.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "HEAD" && r.URL.Path == "/":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == "GET" && r.URL.Path == "/v1/models":
+			fmt.Fprint(w, `{"data":[{"id":"fixture"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer model.Close()
 	post := func(path, body string) {
 		req := httptest.NewRequest("POST", srv.URL+link.Base+"/v1/"+path, strings.NewReader(body))
 		req.Header.Set("Origin", srv.URL)
@@ -62,11 +73,11 @@ func TestWindowsDesktop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-selftest", "-port", strconv.Itoa(freePort(t)))
-	cmd.Env = append(os.Environ(), "FNGIT_TEST_PORT="+strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port), "FNGIT_TEST_TASKS=1")
+	cmd.Env = append(os.Environ(), "FNGIT_TEST_PORT="+strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port), "FNGIT_TEST_TASKS=1", "FNGIT_TEST_MODEL="+strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port))
 	cmd.WaitDelay = 3 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Windows 桌面自检失败 %v %s", err, bytes.TrimSpace(out))
 	}
-	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存及转发自检通过")
+	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测自检通过")
 }

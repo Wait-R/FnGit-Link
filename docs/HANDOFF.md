@@ -6,6 +6,8 @@
 
 ### 0.4.3 变更
 
+- 0.4.3-1 在 `internal/client/forward_probe.go` 增加逐链接检测。只访问当前已发布的服务，经原账号通道发送固定请求。Windows 双实例已用真实 FN Connect 联测两个方向，飞牛为 0.4.3。两台独立电脑仍待验收。
+
 - 0.4.3-1 将 HTTP 路径和同服务跳转处理限定在固定链接，未改 Git 路径。`TestForwardHTTP` 包含原生客户端跟随跳转、拒绝跨链接来源、编码路径和双工收发。
 
 - 0.4.3-1 助手按连接代次刷新仓库列表和诊断。任务中心区分已缓存进度与本轮网络接收量。飞牛端 0.4.3 已实机复测，沿用原配置、分区和应用数据目录。
@@ -105,7 +107,7 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 - `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。此项独立运行，无需 Tk 窗口。
 - `go test ./internal/client -run '^TestConcurrentTransfers$' -count=1 -v -timeout 3m` 在同一助手连接上同时验证 Git、LFS、Release 和 HTTP 流式转发。默认附件和 LFS 对象各 8 MiB，6 路 SSE 与 48 个短请求。设置 `FNGIT_LARGE=1` 后两份文件各 110 MiB，12 路 SSE 与 96 个短请求。
 
-以下用例包含在 Go 完整回归中，0.4.3 共 37 个顶层测试。Python 的 5 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
+以下用例包含在 Go 完整回归中，0.4.3-1 共 41 个顶层测试。Python 的 5 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./internal/client -run '^Test(ConcurrentTransfers|ReleaseCache|ReleaseDisconnect|ReleaseWeakNetwork)$' -shuffle=on -count=10 -timeout 3m -v
@@ -158,7 +160,7 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 
 1. **本机回归。** 新环境先执行第一节的检查。缓存边界与跨进程续传分别覆盖预写分片和真实中断缓存，两组都要保留。
 2. **局域网协作。** 由设备所有者自行创建并登录第二个受限 NAS 账号。只用独立测试库，核对只读、讨论、写入、撤权、禁止直推、禁止自批及新提交使审批失效。两个使用同一身份的助手无法覆盖此项。
-3. **继续外网验收。** 按 [外网测试指南](0.4.2-外网测试指南.md) 验证 LFS 上传、切网重连、VS Code 和跨网络 HTTP 流式响应。只用独立测试库，设备升级另行确认。
+3. **继续外网验收。** 按 [外网测试指南](0.4.2-外网测试指南.md) 验证 LFS 上传、切网重连、VS Code 和两台异地电脑的 HTTP、模型流式响应及提供端掉线恢复。只用独立测试库，设备升级另行确认。
 4. **另行验证真实 GitHub 同步。** 使用独立私有测试库和最小范围的凭据。先验证单向变化和回环去重，再测分歧、冲突、分类和审查。不得将本源码库或生产仓库作为同步实验目标。
 5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
 

@@ -458,11 +458,20 @@ namespace FnGit {
     }
     if(!IsEntry("https://fnos.net/test-device")||IsEntry("https://fnos.net.attacker.invalid/test-device")||IsEntry("https://fnos.net/test?x"))throw new Exception("Entry validation failed");
     if(!state.Ready)throw new Exception("forwarding unavailable");
-    Render(await Api(new{action="forward-add",target="http://127.0.0.1：1234/v1",name="LM Studio"}));
+    int testPort;
+    bool testProbe=int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_MODEL"),out testPort)&&testPort>=1024&&testPort<=65535&&testPort!=port;
+    Render(await Api(new{action="forward-add",target="http://127.0.0.1："+(testProbe?testPort:1234)+"/v1",name="LM Studio"}));
     Render(await Api(new{action="forward-add",target="8080",name="HTTP 服务"}));
     if(state.Forwards.Length!=2||!state.Forwards[0].Online)throw new Exception("forward list failed");
     Render(await Api(new{action="forward-toggle",id=state.Forwards[1].ID,enabled=false}));
-    Select("Map");RenderPreview("Map");
+    Select("Map");
+    if(testProbe){
+     await CheckService(state.Forwards[0],false);
+     if(!probeReport.Contains("HTTP 204"))throw new Exception("HTTP 检测异常");
+     await CheckService(state.Forwards[0],true);
+     if(!probeReport.Contains("共 1 项")||probeReport.Contains("fixture"))throw new Exception("模型检测异常");
+    }
+    RenderPreview("Map");
     Console.WriteLine("Forward list and pause verified.");
     Console.WriteLine("Embedded WebView2 paired, catalog and real Git clone verified.");
    }finally{

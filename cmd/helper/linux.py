@@ -58,7 +58,10 @@ def worker():
             body = res.read().decode()
             if res.status != 200:
                 raise ValueError(body.strip())
-            results.put((action, json.loads(body), ""))
+            result = json.loads(body)
+            if action=="forward-probe":
+                result["ID"]=args["id"]
+            results.put((action, result, ""))
         except Exception as error:
             results.put((action, {}, str(error)))
         finally:
@@ -620,6 +623,10 @@ def select(*_):
     url.set(row.get("URL",""))
     toggle.configure(text="暂停" if row.get("Enabled") else "启用", state="normal" if row.get("Local") else "disabled")
     remove.configure(state="normal" if row.get("Local") else "disabled")
+    for check in (check_http,check_models):
+        check.configure(state="normal" if row.get("Online") else "disabled")
+    if not row.get("Online") or row.get("ID")!=probe_id:
+        probe_report.set("")
 scope=tk.StringVar(value="全部链接")
 def update_links(links):
     choice=scope.get()
@@ -652,6 +659,20 @@ button(actions, "复制链接", lambda:copy(url.get()), True)
 button(actions, "复制 /v1", lambda:copy(url.get().rstrip("/")+"/v1") if url.get() else None)
 toggle = button(actions, "暂停", toggle_link)
 remove = button(actions, "删除", delete_link)
+probe_id=None
+probe_report=tk.StringVar()
+def check_link(models):
+    global probe_id
+    f=selected()
+    if f.get("Online"):
+        probe_id=f["ID"]
+        probe_report.set("正在通过飞牛检测服务…")
+        task_action("forward-probe", id=probe_id, models=models)
+checks=ttk.Frame(relay)
+checks.pack(fill="x")
+check_http=button(checks,"检测 HTTP",lambda:check_link(False))
+check_models=button(checks,"检测模型",lambda:check_link(True))
+ttk.Label(checks,textvariable=probe_report,wraplength=400).pack(side="left",fill="x",expand=True)
 scope_box=ttk.Combobox(actions,values=("全部链接","本机提供","其他电脑","已暂停"),textvariable=scope,width=10,state="readonly")
 scope_box.pack(side="right")
 scope_box.bind("<<ComboboxSelected>>",lambda e:update_links(current.get("Forwards",[])))
@@ -679,6 +700,12 @@ def catalog(uid, rows):
 
 def handle(action, data, error):
     global waiting
+    if action=="forward-probe":
+        if error:
+            probe_report.set("检测中断，请检查连接。")
+        elif data["ID"]==selected().get("ID") and selected().get("Online"):
+            probe_report.set(data["Report"])
+        return
     if error:
         message.set(error)
         if action == "catalog" and current.get("Online"):
@@ -704,6 +731,7 @@ def handle(action, data, error):
     current.update(data)
     if changed:
         report.set("连接状态已变化，请重新检查。")
+        probe_report.set("")
         copy_report.configure(state="disabled")
         if tabs.select()==str(diagnostics):
             diagnose()

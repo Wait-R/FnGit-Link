@@ -170,15 +170,20 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			taskRequest
 			Action, URL, Key, Target string
-			Enabled                  bool
+			Enabled, Models          bool
 			Port                     int
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
 			return
 		}
-		if c.desktop && in.Action == "diagnose" {
-			report := c.diagnose(r.Context(), in.Folder)
+		if c.desktop && (in.Action == "diagnose" || in.Action == "forward-probe") {
+			var report string
+			if in.Action == "forward-probe" {
+				report = c.probeForward(r.Context(), in.ID, in.Models)
+			} else {
+				report = c.diagnose(r.Context(), in.Folder)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(struct{ Report string }{report})
 			return

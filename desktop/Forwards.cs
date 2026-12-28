@@ -11,7 +11,21 @@ namespace FnGit {
   public long Requests;
  }
  internal partial class Desktop {
-  string forwardSnapshot;
+  string forwardSnapshot,probeId,probeReport;
+  long probeGeneration;
+  async Task CheckService(Forward item,bool models){
+   probeGeneration=state.Generation;
+   probeId=item.ID;
+   probeReport="正在通过飞牛检测服务…";
+   forwardSnapshot=null;
+   RenderForwards(state);
+   try{
+    var reply=await Api(new{action="forward-probe",ID=item.ID,Models=models});
+    probeReport=reply.Report;
+   }catch{probeReport="检测中断，请检查连接。";}
+   forwardSnapshot=null;
+   RenderForwards(state);
+  }
   int refreshTicks;
   bool InForwards { get {return Find<StackPanel>("MapPage").Visibility==Visibility.Visible;} }
   Button RowButton(string caption,Action action){
@@ -19,6 +33,7 @@ namespace FnGit {
    b.Click+=(s,e)=>action();return b;
   }
   void RenderForwards(Reply s){
+   if(!s.Online||s.Generation!=probeGeneration||!Array.Exists(s.Forwards??new Forward[0],f=>f.Online&&f.ID==probeId))probeId=null;
    B("AddForward").IsEnabled=s.Online&&s.Ready;
    B("ReloadLinks").IsEnabled=s.Online;
    Label("ForwardWarning").Text=s.Warning??"";
@@ -42,6 +57,14 @@ namespace FnGit {
     var header=new DockPanel();
     var ops=new StackPanel{Orientation=Orientation.Horizontal};
     DockPanel.SetDock(ops,Dock.Right);header.Children.Add(ops);
+    if(item.Online){
+     var check=RowButton("检测 HTTP",async()=>await Guard(()=>CheckService(item,false)));
+     check.ToolTip="通过飞牛请求 HEAD /，不跟随跳转";
+     ops.Children.Add(check);
+     var models=RowButton("检测模型",async()=>await Guard(()=>CheckService(item,true)));
+     models.ToolTip="读取 /v1/models，不发送密钥或聊天内容";
+     ops.Children.Add(models);
+    }
     if(item.Local){
      ops.Children.Add(RowButton(item.Enabled?"暂停":"启用",async()=>await Guard(async()=>{
       Render(await Api(new{action="forward-toggle",id=item.ID,enabled=!item.Enabled}));
@@ -65,6 +88,7 @@ namespace FnGit {
     DockPanel.SetDock(copy,Dock.Right);address.Children.Add(copy);
     address.Children.Add(new TextBox{Text=item.URL,IsReadOnly=true,MinHeight=32,FontFamily=new FontFamily("Consolas"),FontSize=13,Padding=new Thickness(7,4,7,4),VerticalContentAlignment=VerticalAlignment.Center,ToolTip=item.URL});
     lines.Children.Add(address);
+    if(item.ID==probeId)lines.Children.Add(new TextBlock{Text=probeReport,TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=Color("#34537A"),Margin=new Thickness(0,9,0,0)});
     rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=lines,Padding=new Thickness(18,11,18,13),Margin=new Thickness(0,0,0,9)});
    }
   }
