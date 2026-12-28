@@ -7,9 +7,58 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestStreamCancel(t *testing.T) {
+	srv := nas(t)
+	_, a := pair(t, srv, "1000")
+	_, b := pair(t, srv, "1000")
+	var calls atomic.Int32
+	stopped := make(chan struct{})
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Accept-Encoding") != "identity" {
+			t.Error("模型请求未禁用压缩")
+		}
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("X-Accel-Buffering", "yes")
+		fmt.Fprint(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-time.After(6 * time.Second):
+		}
+	}))
+	defer mock.Close()
+	out := operate(t, a, fmt.Sprintf(`{"action":"forward-add","target":%q}`, mock.URL), 200)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", b+"/f/"+out.Forwards[0].ID+"/v1/chat/completions", bytes.NewBufferString("{}"))
+	must(t, err)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err := http.DefaultClient.Do(req)
+	must(t, err)
+	if res.Header.Get("X-Accel-Buffering") != "no" {
+		t.Error("缺少流式响应头")
+	}
+	buf := make([]byte, len("data: first\n\n"))
+	_, err = io.ReadFull(res.Body, buf)
+	must(t, err)
+	cancel()
+	res.Body.Close()
+	select {
+	case <-stopped:
+	case <-time.After(4 * time.Second):
+		t.Fatal("取消没有传递到模型服务")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("重复提交了推理请求")
+	}
+}
 
 func TestForwardHTTP(t *testing.T) {
 	nasServer := nas(t)

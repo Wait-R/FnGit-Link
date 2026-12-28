@@ -117,6 +117,10 @@ func proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 		http.Error(w, "Only origin-form HTTP requests are supported", 400)
 		return
 	}
+	// 即使调用方还没传完请求体，也要允许上游先发回首块结果。
+	if r.ProtoMajor == 1 && r.ContentLength != 0 && (mount != "" || key != "") {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+	}
 	target := url.URL{Scheme: "http", Host: host, Path: path, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
 	if mount != "" {
 		target.RawPath = strings.TrimPrefix(r.URL.EscapedPath(), mount)
@@ -128,6 +132,10 @@ func proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL = &target
 			p.Out.Host = host
+			if mount != "" && (strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") ||
+				strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/api/chat") || strings.HasPrefix(path, "/api/generate")) {
+				p.Out.Header.Set("Accept-Encoding", "identity")
+			}
 			for _, k := range []string{"Cookie", "Referer", "Origin", "X-Trim-Userid", "X-Trim-Username", "X-Trim-Isadmin", ShareHeader} {
 				p.Out.Header.Del(k)
 			}
@@ -141,6 +149,9 @@ func proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
+			if mount != "" && r.Method != "HEAD" {
+				prepareStream(r.Context(), res, 15*time.Second)
+			}
 			if mount != "" && res.StatusCode >= 300 && res.StatusCode < 400 {
 				serviceLocation(res.Header, &target, mount)
 			}

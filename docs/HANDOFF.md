@@ -6,6 +6,8 @@
 
 ### 0.4.4 变更
 
+- `internal/link/stream.go` 仅在提供端处理 SSE 空闲保活。保持双缓冲有界，取消下游时要解除阻塞的读写。使用 `go test -race ./internal/... -run 'Test(Event|StreamCancel|ForwardHTTP)'` 复测。
+
 - [使用说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。`internal/link/pace.go` 提供限速和交互优先策略。飞牛管理员配置保存为数据根目录 `.fngit-bandwidth.json`，桌面设置为每端口 `rate.json`。默认均为 0。`TestBandwidthMix` 通过限速的回环 WebSocket 对比两种设置。
 
 ### 0.4.3 变更
