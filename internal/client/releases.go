@@ -26,6 +26,10 @@ func releasePart(storage, device, owner, name, tag, file, digest string) string 
 	id := sha256.Sum256([]byte(strings.Join([]string{device, owner, name, tag, file, digest}, "\x00")))
 	return filepath.Join(storage, "downloads", fmt.Sprintf("%x.part", id))
 }
+func usablePart(st os.FileInfo) bool {
+	return st.Mode().IsRegular() && st.Size() > 0 && st.Size() < 2<<30 && time.Since(st.ModTime()) <= 24*time.Hour
+}
+
 func openPart(path string) (*os.File, int64) {
 	folder := filepath.Dir(path)
 	if os.MkdirAll(folder, 0700) != nil {
@@ -41,14 +45,14 @@ func openPart(path string) (*os.File, int64) {
 		if e != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		if time.Since(st.ModTime()) > 24*time.Hour {
+		if !usablePart(st) {
 			_ = os.Remove(filepath.Join(folder, f.Name()))
 		} else {
 			pending++
 		}
 	}
 	st, e := os.Lstat(path)
-	if (e == nil && (!st.Mode().IsRegular() || st.Size() > 2<<30)) || (e != nil && pending >= 4) {
+	if e == nil && !usablePart(st) || e != nil && (!os.IsNotExist(e) || pending >= 4) {
 		return nil, 0
 	}
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
@@ -120,6 +124,14 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 		}
 	}
 	res, e := peer.Transport.RoundTrip(req)
+	if e == nil && offset > 0 && res.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		// 进程可能在写完缓存后、删除它之前退出。只重试一次，保留原摘要和授权通道。
+		res.Body.Close()
+		offset = 0
+		full := req.Clone(ctx)
+		full.Header.Del("Range")
+		res, e = peer.Transport.RoundTrip(full)
+	}
 	if e != nil {
 		fail(502, "读取中断，请重新连接飞牛")
 		return
@@ -132,6 +144,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 			return
 		}
 		if res.StatusCode == 412 {
+			clear = true
 			fail(412, "附件已变化，请重新选择")
 			return
 		}
@@ -159,7 +172,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 					f := &release.Files[i]
 					f.Saved = 0
 					path := releasePart(c.fwd.storage, device, owner, name, release.Tag, f.Name, f.SHA256)
-					if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size() < f.Size && time.Since(st.ModTime()) <= 24*time.Hour {
+					if st, e := os.Lstat(path); e == nil && usablePart(st) && st.Size() < f.Size {
 						f.Saved = st.Size()
 					}
 				}
@@ -174,7 +187,7 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 	}
 	if res.StatusCode == 206 {
 		total := offset + res.ContentLength
-		if total > 2<<30 || res.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", offset, total-1, total) {
+		if res.ContentLength == 0 || total > 2<<30 || res.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", offset, total-1, total) {
 			clear = true
 			fail(502, "附件续传范围不一致")
 			return
@@ -194,11 +207,28 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 		return
 	}
 	w.Header().Set("X-FnGit-Resumed", strconv.FormatInt(offset, 10))
-	// The native save routine hashes the complete file before publishing.
 	if offset > 0 {
-		if _, err := io.CopyN(w, part, offset); err != nil {
+		// 拼接时边传边校验，摘要匹配才发出最后一个字节。损坏的缓存不能形成
+		// 完整响应，桌面端会丢弃临时文件，下一次请求从头开始。
+		sum := sha256.New()
+		if _, err := io.CopyN(io.MultiWriter(w, sum), part, offset); err != nil {
 			return
 		}
+		if _, err := io.CopyN(io.MultiWriter(w, part, sum), res.Body, res.ContentLength-1); err != nil {
+			return
+		}
+		var last [1]byte
+		if _, err := io.ReadFull(res.Body, last[:]); err != nil {
+			return
+		}
+		sum.Write(last[:])
+		if fmt.Sprintf("%x", sum.Sum(nil)) != digest {
+			clear = true
+			return
+		}
+		_, err := w.Write(last[:])
+		clear = err == nil
+		return
 	}
 	n, err := io.Copy(io.MultiWriter(w, part), res.Body)
 	offset += n

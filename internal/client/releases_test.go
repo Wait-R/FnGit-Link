@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -129,7 +128,7 @@ func TestReleaseResumeAcrossProcesses(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("首次下载进程失败，%v\n%s", err, out)
 	}
-	path := releasePart(f.Storage, f.Origin, "1000", "Resume", "v1", "sample.bin", f.Digest)
+	path := f.part()
 	prefix, err := os.ReadFile(path)
 	must(t, err)
 	offset := len(prefix)
@@ -139,22 +138,8 @@ func TestReleaseResumeAcrossProcesses(t *testing.T) {
 
 	member("remove")
 	client, base := pairAt(t, f.Origin, "1001", f.Storage, f.Addr)
-	request := func(action string, want int) *http.Response {
-		t.Helper()
-		req, err := http.NewRequest("POST", base+"/api", f.payload(action))
-		must(t, err)
-		req.Header.Set("Origin", base)
-		req.Header.Set("X-FnGit-UI", "1")
-		res, err := http.DefaultClient.Do(req)
-		must(t, err)
-		t.Cleanup(func() { res.Body.Close() })
-		if res.StatusCode != want {
-			t.Fatalf("%s 返回 %d，预期 %d", action, res.StatusCode, want)
-		}
-		return res
-	}
 	for _, action := range []string{"release-files", "release-file"} {
-		denied := request(action, 404)
+		denied := f.request(t, base, action, 404)
 		body, err := io.ReadAll(io.LimitReader(denied.Body, 1024))
 		must(t, err)
 		if !strings.HasPrefix(denied.Header.Get("Content-Type"), "text/plain") ||
@@ -169,43 +154,7 @@ func TestReleaseResumeAcrossProcesses(t *testing.T) {
 		t.Fatal("撤权后的请求改变了缓存")
 	}
 	member("read")
-	checkSaved := func(want int) {
-		t.Helper()
-		var list struct {
-			Releases []struct {
-				Tag   string
-				Files []struct {
-					Name, SHA256 string
-					Size, Saved  int
-				}
-			}
-		}
-		must(t, json.NewDecoder(request("release-files", 200).Body).Decode(&list))
-		if len(list.Releases) != 1 || list.Releases[0].Tag != "v1" || len(list.Releases[0].Files) != 1 {
-			t.Fatal("未找到唯一测试附件")
-		}
-		file := list.Releases[0].Files[0]
-		if file.Name != "sample.bin" || file.SHA256 != f.Digest || file.Size != size || file.Saved != want {
-			t.Fatalf("下载任务与磁盘不符，%+v，预期缓存 %d 字节", file, want)
-		}
-	}
-	checkSaved(offset)
-	res := request("release-file", 200)
-	if got := res.Header.Get("X-FnGit-Resumed"); got != strconv.Itoa(offset) {
-		t.Fatalf("续传偏移量 %q，预期 %d", got, offset)
-	}
-	h := sha256.New()
-	n, err := io.Copy(h, res.Body)
-	must(t, err)
-	if n != int64(size) || res.ContentLength != n || fmt.Sprintf("%x", h.Sum(nil)) != f.Digest {
-		t.Fatalf("续传后长度或 SHA-256 不符，收到 %d 字节", n)
-	}
-	// 最后一个响应字节可能先于服务端的延迟清理到达，等下载处理函数释放锁。
-	client.downloadMu.Lock()
-	client.downloadMu.Unlock()
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("下载完成后未确认缓存清除，%v", err)
-	}
-	checkSaved(0)
-	t.Logf("中断缓存 %d 字节，撤权拒绝，恢复只读后续传 %d 字节，完整文件 %d 字节，SHA-256 和缓存清理通过", offset, size-offset, n)
+	f.checkSaved(t, base, size, offset)
+	f.verifyDownload(t, client, base, size, offset)
+	t.Logf("中断缓存 %d 字节，撤权拒绝，恢复只读后续传 %d 字节，完整文件 %d 字节，SHA-256 和缓存清理通过", offset, size-offset, size)
 }
