@@ -11,6 +11,40 @@ import (
 	"strings"
 )
 
+// 只读取 Git 的机器可读状态标记。不要把 Git 输出、远程地址或响应正文写入运行记录。
+func (r *gitHubRemote) gitFailure(ctx context.Context, verb, output string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if verb == "push" {
+		for line := range strings.SplitSeq(output, "\n") {
+			if !strings.HasPrefix(line, "!\t") {
+				continue
+			}
+			_, summary, ok := strings.Cut(line[2:], "\t")
+			if !ok {
+				continue
+			}
+			if strings.HasPrefix(summary, "[rejected]") && (strings.Contains(summary, "(fetch first)") || strings.Contains(summary, "(non-fast-forward)")) {
+				return temporary("GitHub 分支已变化，重试前将重新读取两端")
+			}
+			if strings.HasPrefix(summary, "[remote rejected]") || strings.HasPrefix(summary, "[rejected]") {
+				return errors.New("GitHub 拒绝更新引用，请检查写入权限、分支保护或大文件")
+			}
+		}
+	}
+	// 推送丢失回执时远端可能已经落盘。确认授权和限流状态，然后交给下一轮重新读取。
+	res, err := r.send(ctx, "GET", r.api, "", "application/vnd.github+json", nil, 0, true)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if verb == "push" {
+		return temporary("未能确认 GitHub 推送结果，请检查网络和写入权限，重试前将重新读取两端")
+	}
+	return temporary("读取 GitHub 失败，请检查网络和对象格式")
+}
+
 // Keep the two tracking namespaces outside the served Git repository.
 // Only the explicitly selected heads and tags can ever be published.
 func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *gitHubRemote, c *syncConfig) error {
@@ -29,6 +63,17 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 	}
 	exchange := func(side, verb string, args ...string) error {
 		var env []string
+		if side == "nas" {
+			if verb == "push" {
+				g.syncStep(dir, "更新飞牛分支和标签")
+			} else {
+				g.syncStep(dir, "读取飞牛分支和标签")
+			}
+		} else if verb == "push" {
+			g.syncStep(dir, "推送 GitHub 分支和标签")
+		} else {
+			g.syncStep(dir, "读取 GitHub 分支和标签")
+		}
 		repo, allowed := r.gitURL, "https"
 		if side == "nas" {
 			defer g.lockRepo(uid, name, verb == "push")()
@@ -43,33 +88,36 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 			repo = filepath.ToSlash(repo)
 		} else {
 			auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + r.token))
-			env = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + auth}
+			// 持续无进展时交还调度器重试，避免大仓库正在传输时按总时长截断单次 Git 请求。
+			env = []string{
+				"GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=90",
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader",
+				"GIT_CONFIG_VALUE_0=Authorization: Basic " + auth,
+			}
 		}
 		cmd := []string{"-c", "protocol." + allowed + ".allow=always", verb}
 		if verb == "fetch" {
 			cmd = append(cmd, "--prune", "--no-tags", "--no-write-fetch-head", repo, "+refs/heads/*:refs/"+side+"/heads/*", "+refs/tags/*:refs/"+side+"/tags/*")
 		} else {
-			cmd = append(cmd, repo)
+			cmd = append(cmd, "--porcelain", repo)
 			cmd = append(cmd, args...)
 		}
-		_, e := g.gitRun(ctx, work, env, "", cmd...)
+		out, e := g.gitRun(ctx, work, env, "", cmd...)
+		if e != nil && side == "hub" && !r.local {
+			return r.gitFailure(ctx, verb, out)
+		}
 		return e
 	}
 	if exchange("nas", "fetch") != nil {
 		return errors.New("读取飞牛仓库失败")
 	}
-	if exchange("hub", "fetch") != nil {
+	if err := exchange("hub", "fetch"); err != nil {
 		if !r.local {
-			// Git 的错误输出可能包含地址。用只读 API 确认是否被限流或拒绝凭据。
-			res, err := r.send(ctx, "GET", r.api, "", "application/vnd.github+json", nil, 0, true)
-			if err != nil {
-				return err
-			}
-			res.Body.Close()
-			return temporary("读取 GitHub 失败，请检查网络和对象格式")
+			return err
 		}
 		return errors.New("读取 GitHub 失败，请检查仓库名称、网络、令牌和对象格式")
 	}
+	g.syncStep(dir, "比对分支和标签")
 	raw, e := g.gitLocal(ctx, work, "for-each-ref", "--format=%(objectname) %(refname)", "refs/nas", "refs/hub")
 	if e != nil {
 		return errors.New("无法枚举同步分支和标签")
@@ -115,6 +163,7 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 				return nil
 			}
 			tag := strings.HasPrefix(key, "tags/")
+			g.syncStep(dir, "比对分支和标签")
 			if left != right && old != "" {
 				if left == "" || right == "" {
 					return errors.New("一端已删除，未自动恢复或删除另一端")
@@ -143,17 +192,23 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 			if m.Protected && key == "heads/"+m.Default && tip != left {
 				return errors.New("默认分支受保护，请通过飞牛 PR 审批和合并")
 			}
+			g.syncStep(dir, "核对并传输 Git LFS 对象")
 			if e := g.syncLargeFiles(ctx, r, dir, work, tip, old, right); e != nil {
 				return e
 			}
 			// Normal pushes only. The receiving Git service checks concurrent updates
 			// and its own branch protection. Never delete or force-push a destination.
 			spec := tip + ":refs/" + key
-			if right != tip && exchange("hub", "push", spec) != nil {
-				return errors.New("GitHub 拒绝推送，请检查权限、分支保护或大文件")
-			}
-			if right != tip && c.run != nil {
-				c.run.Sent++
+			if right != tip {
+				if err := exchange("hub", "push", spec); err != nil {
+					if r.local {
+						return errors.New("写入测试仓库失败")
+					}
+					return err
+				}
+				if c.run != nil {
+					c.run.Sent++
+				}
 			}
 			if left != tip && exchange("nas", "push", spec) != nil {
 				return errors.New("本地分支在同步中变化或写入失败，将重新检查")
@@ -170,6 +225,9 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 			return nil
 		}
 		if err := syncOne(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if c.run != nil {
 				c.run.Failed++
 				if len(c.run.Failures) < 10 {
@@ -189,6 +247,7 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 		problems = []string{fmt.Sprintf("%d 个引用需处理，%s", len(problems), strings.Join(problems[:min(3, len(problems))], "；"))}
 	}
 	if !c.SkipTickets {
+		g.syncStep(dir, "同步 Issue、PR 和评论")
 		if e := g.syncTickets(ctx, uid, name, dir, r, c); e != nil {
 			if hubInterrupted(e) {
 				return e
@@ -197,6 +256,7 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 		}
 	}
 	if !tagConflict && !c.SkipReleases {
+		g.syncStep(dir, "同步 Release 和附件")
 		if e := g.syncReleases(ctx, uid, name, dir, r, c); e != nil {
 			if hubInterrupted(e) {
 				return e

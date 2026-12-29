@@ -59,7 +59,7 @@ $('workspace').innerHTML=`<header class="mast"><div class="top">
  <label class="appearance" title="切换主题"><span id="theme-icon"></span><select aria-label="主题" id="theme-select">${Object.entries(themes).map(([k,v])=>`<option value="${k}">${v[1]}</option>`).join('')}</select>${ico('down',13)}</label>
  <span id="identity"></span></div><div id="navbar"></div></header>
  <div id="page" aria-live="polite"></div>
- <footer>${ico('branch',16)} FnGit Link 0.4.4-1 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
+ <footer>${ico('branch',16)} FnGit Link 0.4.4-2 <span>飞牛私有 Git 服务</span>${btn('connect','下载桌面助手','link')}</footer>
  <dialog id="modal"></dialog><div id="notice" role="status" hidden></div>`;
 applyTheme()
 $('theme-select').onchange=e=>{theme=e.target.value;try{localStorage.setItem(themeKey,theme)}catch{}applyTheme()}
@@ -419,7 +419,7 @@ function syncPanel(){
  const busy=['running','queued'].includes(s.Status)
  const limited=s.Limited&&s.Next>Date.now()/1000
  const stamp=n=>new Date(n*1000).toLocaleString('zh-CN',{hour12:false})
- const label=st=>({queued:'等待执行',running:'同步中',paused:'已暂停',attention:'需要处理',ok:'已完成',off:'已关闭',error:'读取失败'})[st]||'已关闭'
+ const label=st=>({queued:'等待执行',running:'同步中',canceled:'已取消',paused:'已暂停',attention:'需要处理',ok:'已完成',off:'已关闭',error:'读取失败'})[st]||'已关闭'
  const commit=hash=>hash?`<code title="${h(hash)}">${h(hash.slice(0,12))}</code>`:'已删除或不存在'
  const history=s.History||[]
  return `<div class="bar"><h3>GitHub 双向同步</h3><span class="pill">${s.Attempts?'等待重试':label(s.Status)}</span><div class="grow"></div>${a({name:m.Name,view:'conflicts'},'处理冲突'+badge(s.Conflicts),'button small')}${btn('syncRefresh','刷新状态','small')}</div>
@@ -427,7 +427,7 @@ function syncPanel(){
  <small>${s.Last?'上次完成 '+stamp(s.Last):'尚未完成同步'}${s.Next?(s.Attempts?' · 自动重试 ':' · 预计下次 ')+stamp(s.Next):''}</small>
  <p>已记录 ${s.Refs} 个分支和标签 · ${s.Issues} 条 Issue 和 PR · ${s.Releases} 个 Release · ${s.Assets} 个附件</p>`:''}
  <p>同步分支、标签与 Git LFS${s.SkipTickets?'':'、Issue、PR 和评论'}${s.SkipReleases?'':'、Release 和附件'}。分支分歧时尝试自动合并，不强推、不传播删除。</p>
- ${s.Detail?`<p class="hint ${['attention','error'].includes(s.Status)?'caution':''}">${h(s.Detail)}</p>`:''}
+ ${s.Detail?`<p id="sync-detail" class="hint ${['attention','error'].includes(s.Status)?'caution':''}">${h(s.Detail)}</p>`:''}
  ${!ready?'<p>仅支持使用系统 Git 的可写仓库。</p>':!secure?'<p>配置令牌请从 HTTPS 飞牛页面打开此仓库。</p>':''}
  <div class="bar">
  ${ready&&secure&&!busy&&!limited?btn('syncEnable',enabled||paused?'更换令牌并同步':'启用同步',enabled||paused?'':'primary'):ready&&!secure&&!enabled&&!paused?'<button disabled>启用同步</button>':''}
@@ -439,7 +439,7 @@ function syncPanel(){
  ${history.length?`<h4>最近运行记录 · ${history.length} / 20</h4>${history.map((r,i)=>`<details class="run" ${!i&&r.Status==='attention'?'open':''}><summary>${stamp(r.Started)} · ${h(r.Trigger)} · ${label(r.Status)} · ${Math.max(0,r.Finished-r.Started)} 秒</summary>
  <p>分支与标签 · 推送 ${r.Sent} · 拉取 ${r.Received} · 自动合并 ${r.Merged} · 需处理 ${r.Failed}</p>
  <p>${h(r.Detail)}</p>${(r.Failures||[]).map(f=>`<div class="ref-failure"><b>${h(f.Ref)}</b> · ${h(f.Message)}<br>飞牛 ${commit(f.NAS)} · GitHub ${commit(f.Hub)}</div>`).join('')}
- ${r.Failed?'<small>显示前 10 条。请核对两端历史，解决冲突并推送，再点「立即同步」。</small>':''}</details>`).join('')}`:''}`
+ ${r.Failed?'<small>最多显示 10 条。网络中断后会重新核对两端。分支内容冲突时请在本地合并后普通推送。LFS 失败时先核对对象和校验结果。</small>':''}</details>`).join('')}`:''}`
 }
 let syncPoll
 function scheduleSync(){
@@ -454,9 +454,14 @@ async function refreshSync(manual=false){
  try{
   const s=await api('sync?'+new URLSearchParams({owner:uid,name:data.repo.Name}))
   if(id!==seq)return
-  if(JSON.stringify(s)!==JSON.stringify(data.sync)){
+  const raw=JSON.stringify(s)
+  if(raw!==JSON.stringify(data.sync)){
+   // 运行中只有阶段或秒数改变时保留已展开的历史、键盘焦点和滚动位置。
+   const detail=$('sync-detail')
+   const onlyProgress=detail&&s.Status==='running'&&s.Detail&&raw===JSON.stringify({...data.sync,Detail:s.Detail})
    data.sync=s
-   panel.innerHTML=syncPanel()
+   if(onlyProgress)detail.textContent=s.Detail
+   else panel.innerHTML=syncPanel()
   }
   if(manual)toast('同步状态已刷新')
  }catch(e){if(id===seq&&manual)toast(e.message)}

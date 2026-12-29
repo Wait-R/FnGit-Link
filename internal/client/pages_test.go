@@ -27,6 +27,11 @@ func TestPageScripts(t *testing.T) {
 	if exec.Command(node, "-e", "process.exit(Number(process.versions.node.split('.')[0]) < 24 ? 1 : 0)").Run() != nil {
 		t.Skip("optional script integration test requires Node.js 24+")
 	}
+	t.Run("sync-status", func(t *testing.T) {
+		if out, e := exec.CommandContext(t.Context(), node, "testdata/sync_status.mjs").CombinedOutput(); e != nil {
+			t.Fatalf("同步状态刷新测试失败 %v %s", e, out)
+		}
+	})
 	t.Run("reconnect", func(t *testing.T) {
 		if out, e := exec.CommandContext(t.Context(), node, "testdata/reconnect.mjs").CombinedOutput(); e != nil {
 			t.Fatalf("长断网脚本测试失败 %v %s", e, out)

@@ -96,7 +96,7 @@ func main() {
 			fmt.Println("Open the local URL above in a browser.")
 		}
 	} else {
-		fmt.Printf("Fn统一网关 0.4.4-1   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
+		fmt.Printf("Fn统一网关 0.4.4-2   %s\nKeep this window open. Press Ctrl+C to stop.\n", page)
 	}
 	if err = srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Println(err)

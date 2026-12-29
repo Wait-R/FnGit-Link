@@ -189,7 +189,7 @@ func (g *Gateway) readRepository(w http.ResponseWriter, r *http.Request, root, u
 			problem(w, 500, "同步配置不可用")
 			return
 		}
-		out["sync"] = syncSummary(dir)
+		out["sync"] = g.syncStatus(dir)
 		rows, _ := tickets(dir)
 		items := []map[string]any{}
 		for _, c := range cfg.Conflicts {
@@ -211,7 +211,6 @@ func (g *Gateway) readRepository(w http.ResponseWriter, r *http.Request, root, u
 			return
 		}
 		out["members"] = list
-		out["sync"] = syncSummary(dir)
 	}
 	if view == "issues" || view == "pulls" || view == "ticket" {
 		g.showTickets(w, r, dir, view, out)
@@ -219,7 +218,7 @@ func (g *Gateway) readRepository(w http.ResponseWriter, r *http.Request, root, u
 	}
 	if view == "tree" || view == "" || view == "settings" || view == "branches" || view == "releases" {
 		if role == "owner" {
-			out["sync"] = syncSummary(dir)
+			out["sync"] = g.syncStatus(dir)
 		}
 		out["counts"] = ticketCounts(dir)
 	}

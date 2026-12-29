@@ -81,6 +81,7 @@ func (c *syncConfig) finishSync(err error, now int64) {
 	case errors.Is(err, context.DeadlineExceeded):
 		failure = &hubFailure{message: "同步超时"}
 	case errors.Is(err, context.Canceled):
+		c.Status = "canceled"
 		c.Detail = "同步已取消，下次同步时重新核对两端"
 		c.Attempts = 0
 		return

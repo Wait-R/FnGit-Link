@@ -20,8 +20,15 @@ type gitHubRemote struct {
 	local                             bool // injected loopback fixture, never populated from HTTP configuration
 }
 
+// 仅限制请求发完后等首个响应头的时间，大对象上传和下载沿用原有的整次请求上限。
+var hubTransport = func() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 90 * time.Second
+	return tr
+}()
+
 func newGitHub(slug, token string) *gitHubRemote {
-	return &gitHubRemote{slug: slug, token: token, gitURL: "https://github.com/" + slug + ".git", api: "https://api.github.com/repos/" + slug, uploads: "https://uploads.github.com/repos/" + slug, client: &http.Client{Timeout: 12 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &gitHubRemote{slug: slug, token: token, gitURL: "https://github.com/" + slug + ".git", api: "https://api.github.com/repos/" + slug, uploads: "https://uploads.github.com/repos/" + slug, client: &http.Client{Transport: hubTransport, Timeout: 12 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func fingerprint(v ...string) string {
 	b, _ := json.Marshal(v)

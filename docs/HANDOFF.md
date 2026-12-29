@@ -1,10 +1,13 @@
-# FnGit Link 开发交接 · 0.4.4-1 测试版
+# FnGit Link 开发交接 · 0.4.4-2 测试版
 
 **从这里开始**　在新电脑上克隆 [Wait-R/FnGit-Link](https://github.com/Wait-R/FnGit-Link) 的 `main`，核对源码基线，先跑本机回归。开发本项目不需要启动「Fn统一网关」、登录 NAS 或配置 GitHub 同步密钥。
 
-0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 `66d4d63` 之后的 0.4.4-1。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。
+0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 0.4.4-2。飞牛最近一次正式实测版本为 0.4.4-1。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。
 
 ### 0.4.4 变更
+
+- 0.4.4-2 的[构建指纹和回归范围](0.4.4-验收记录.md#044-2-交付核验)。服务端同步进度通过 `syncStatus` 从内存读取。仅记录固定阶段，配置文件保留原有结构。测试 `TestSyncCancelDuringRequest` 让 HTTP 请求阻塞，确认主动取消不会被误报成连接超时。`node internal/client/testdata/sync_status.mjs` 检查更新阶段文字、保留已展开记录及切换仓库后忽略旧响应。此用例也随 `TestPageScripts` 运行。
+- `sync_refs.go` 只解读 `git push --porcelain` 的状态。没有明确拒绝时先只读检查仓库，再走退避和全量引用核对，避免回执丢失后盲目推送。不可在日志中记录 Git 输出。用 `TestSyncGitPushOutcome` 和 `TestSyncLostResponse` 复查。
 
 - [真实 GitHub 双向同步](0.4.4-验收记录.md#真实-github-双向同步)采用两个独立私有库。飞牛 0.4.4-1 上传 LFS 时拒绝校验端点。见 `internal/gateway/sync_lfs.go`，新增的独立校验地址只接受当前仓库和对象，传文件前预检。用 `go test -race ./internal/gateway -run 'Test(SyncGitHubLFSVerify|SyncLFSVerifyScope|LFSCloudFixture)$' -count=2` 复查。新包安装后保留原映射，从飞牛恢复同步，再从 GitHub 全新克隆并下载先前失败的对象。避免用客户端向 GitHub 预先补传同一个对象，否则会跳过待测的上传步骤。
 
@@ -18,7 +21,7 @@
 
 - 0.4.4-1 在 `internal/client/blob.go` 为低速 LFS 和 Release 下载限制上游预读，保留原响应语义。实测飞牛运行版本为 0.4.3-1，连接后再限速的旧助手出现延迟和双路提前结束，修复版同条件完整通过。用 `go test -race ./internal/client -run 'Test(NarrowDownload|BlobWindow|LiveLimitDownloads|SiteRateAcrossPeers|BandwidthMix)'` 复测。
 
-- 真实外网已测飞牛 0.4.3 与 0.4.4 Windows 双实例、本机上限、服务监测和静默流。该阶段的飞牛 0.4.4 FPK 在本机构建，当前安装包以 0.4.4-1 为准。
+- 真实外网已测飞牛 0.4.3 与 0.4.4 Windows 双实例、本机上限、服务监测和静默流。该阶段的飞牛 0.4.4 FPK 在本机构建，当时的安装包为 0.4.4-1。
 
 - `internal/gateway/forwards.go` 按已验证的 UID 统计在线连接。`internal/client/devices.go` 按账号保存别名与监测开关，列表刷新调度检测。`TestGatewayDevices` 和 `TestMonitorAccountChange` 覆盖隔离和失效。
 
@@ -131,7 +134,7 @@ go test ./internal/client -run '^TestReleaseResumeAcrossProcesses$' -count=1 -v 
 - `python -B cmd/helper/testdata/linux_download_test.py -v` 使用标准库加载 Linux 助手的下载与重试函数，模拟响应提前结束、重试成功和次数耗尽、取消、摘要错误和目标文件已存在。另用 `python -B cmd/helper/testdata/linux_queue_test.py -v` 测试状态轮询、并发排队和连续连接。两组都无需 Tk 窗口。
 - `go test ./internal/client -run '^TestConcurrentTransfers$' -count=1 -v -timeout 3m` 在同一助手连接上同时验证 Git、LFS、Release 和 HTTP 流式转发。默认附件和 LFS 对象各 8 MiB，6 路 SSE 与 48 个短请求。设置 `FNGIT_LARGE=1` 后两份文件各 110 MiB，12 路 SSE 与 96 个短请求。
 
-以下用例包含在 Go 完整回归中，0.4.4-1 共 57 个顶层测试。Python 的 9 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
+以下用例包含在 Go 完整回归中，0.4.4-2 共 61 个顶层测试。Python 的 9 项检查另行运行。单独打乱顺序重复运行新增 Go 用例时，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./internal/client -run '^Test(ConcurrentTransfers|ReleaseCache|ReleaseDisconnect|ReleaseWeakNetwork)$' -shuffle=on -count=10 -timeout 3m -v
@@ -168,7 +171,7 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 
 使用独立的 `pwsh` 进程可避免 `build.ps1` 切换到 Linux 交叉编译环境后影响本机测试。流程会生成 Windows 单文件、Linux 助手，并将两者嵌入 x86 FPK。归档脚本生成离线 ZIP、源码 ZIP 和校验清单。归档前检查 `docs/` 等打包目录中没有本机私有资料。`.tools/`、`build/`、`dist/` 均不随 Git 克隆，旧电脑临时自动化脚本和截图也不在源码内。
 
-升级版本时先运行 `git grep -n -F '0.4.4-1' -- package cmd desktop internal README.md THIRD-PARTY-NOTICES.txt`，同步更新 manifest、两端界面、控制台、网页和第三方声明版本。`bundle.ps1` 统一声明的换行符，发现生成内容与仓库不同会提示。请核对版本与依赖后同步根目录的声明，脚本不覆盖工作区文件。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
+升级版本时先运行 `git grep -n -F '0.4.4-2' -- package cmd desktop internal README.md THIRD-PARTY-NOTICES.txt`，同步更新 manifest、两端界面、控制台、网页和第三方声明版本。`bundle.ps1` 统一声明的换行符，发现生成内容与仓库不同会提示。请核对版本与依赖后同步根目录的声明，脚本不覆盖工作区文件。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
 
 ## 4. 目前验证到哪里
 
@@ -185,7 +188,7 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 1. **本机回归。** 新环境先执行第一节的检查。缓存边界与跨进程续传分别覆盖预写分片和真实中断缓存，两组都要保留。
 2. **局域网协作。** 由设备所有者自行创建并登录第二个受限 NAS 账号。只用独立测试库，核对只读、讨论、写入、撤权、禁止直推、禁止自批及新提交使审批失效。两个使用同一身份的助手无法覆盖此项。
 3. **继续外网验收。** 新版飞牛双实例已验收。按 [外网测试指南](0.4.2-外网测试指南.md) 验证 LFS 上传、切网重连、VS Code 和两台异地电脑的 HTTP、模型流式响应及提供端掉线恢复。
-4. **继续实机验证 GitHub 同步。** 先核对已安装版本和独立私有库，检查上次失败的 LFS 上传、冲突解决后的提交号和后续空跑。授权如已过期，由账号所有者在飞牛 HTTPS 页面更新。不得将本源码库或生产仓库作为同步实验目标。
+4. **继续实机验证 GitHub 同步。** 独立私有测试库已暂停，保留加密凭据、映射和历史。分支与议题冲突已解决。等设备所有者核对指纹并安装 0.4.4-2 后，确认新版本，恢复原测试库，验证剩余 32 KiB 对象和完整分支。下一轮应无重复推送、重复评论和重复附件。授权如已过期，由账号所有者在飞牛 HTTPS 页面更新。不得将本源码库或生产仓库作为同步实验目标。
 5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
 
 继续阅读 [使用说明](0.4.4-使用说明.md)、[验收记录](0.4.4-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。

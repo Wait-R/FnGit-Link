@@ -15,7 +15,7 @@ address = sys.argv[1]
 token = sys.stdin.readline().strip()
 local = "http://" + address
 root = tk.Tk()
-root.title("Fn统一网关   ·   0.4.4-1")
+root.title("Fn统一网关   ·   0.4.4-2")
 root.minsize(740, 565)
 root.geometry("834x635")
 style = ttk.Style()

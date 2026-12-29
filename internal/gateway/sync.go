@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -151,7 +152,7 @@ func (g *Gateway) configureSync(w http.ResponseWriter, r *http.Request, uid stri
 			problem(w, 404, "未找到仓库")
 			return
 		}
-		jsonReply(w, syncSummary(dir))
+		jsonReply(w, g.syncStatus(dir))
 		return
 	}
 	origin, ok := pageOrigin(r)
@@ -305,16 +306,43 @@ func (g *Gateway) configureSync(w http.ResponseWriter, r *http.Request, uid stri
 		problem(w, 500, "保存同步设置失败")
 		return
 	}
-	jsonReply(w, syncSummary(dir))
+	jsonReply(w, g.syncStatus(dir))
 	if c.Enabled {
 		go g.runSync(context.Background(), uid, q.Name, true)
 	}
 }
+
+// 运行中的阶段仅存于内存。不要在每次查询或切换阶段时重写同步配置。
+type syncActivity struct {
+	cancel context.CancelFunc
+	step   string
+}
+
+func (g *Gateway) syncStep(dir, step string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if active := g.syncRuns[dir]; active != nil {
+		active.step = step
+	}
+}
+
+func (g *Gateway) syncStatus(dir string) syncView {
+	v := syncSummary(dir)
+	if v.Status == "running" {
+		g.mu.Lock()
+		if active := g.syncRuns[dir]; active != nil && active.step != "" {
+			v.Detail = fmt.Sprintf("正在%s · 本轮已运行 %d 秒", active.step, max(int64(0), time.Now().Unix()-v.Started))
+		}
+		g.mu.Unlock()
+	}
+	return v
+}
+
 func (g *Gateway) cancelRun(dir string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if cancel := g.syncRuns[dir]; cancel != nil {
-		cancel()
+	if active := g.syncRuns[dir]; active != nil {
+		active.cancel()
 	}
 }
 func (g *Gateway) SyncLoop(ctx context.Context) {
@@ -359,13 +387,13 @@ func (g *Gateway) runSync(parent context.Context, uid, name string, force bool) 
 	defer cancel()
 	g.mu.Lock()
 	if g.syncRuns == nil {
-		g.syncRuns = map[string]context.CancelFunc{}
+		g.syncRuns = map[string]*syncActivity{}
 	}
 	if g.syncRuns[dir] != nil {
 		g.mu.Unlock()
 		return
 	}
-	g.syncRuns[dir] = cancel
+	g.syncRuns[dir] = &syncActivity{cancel: cancel, step: "准备同步"}
 	g.mu.Unlock()
 	defer func() { g.mu.Lock(); delete(g.syncRuns, dir); g.mu.Unlock() }()
 	select {
@@ -424,8 +452,13 @@ func (g *Gateway) runSync(parent context.Context, uid, name string, force bool) 
 		return g.syncProject(ctx, uid, name, dir, remote, &c)
 	}
 	result := run()
-	if ctx.Err() != nil && !hubInterrupted(result) {
-		result = ctx.Err()
+	// 暂停会使正在等待的 HTTP 请求报错。已取消的任务不应再产生网络退避。
+	if err := ctx.Err(); err != nil {
+		// 已经确认的限流和凭据拒绝仍须生效。
+		var failure *hubFailure
+		if !errors.As(result, &failure) || !failure.limited && !failure.pause {
+			result = err
+		}
 	}
 	c.finishSync(result, time.Now().Unix())
 	c.run.Status, c.run.Detail, c.run.Finished = c.Status, c.Detail, c.Last

@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -31,7 +30,7 @@ type Gateway struct {
 	pace       link.Pacer
 	location   *Location
 	syncSlots  chan struct{}
-	syncRuns   map[string]context.CancelFunc
+	syncRuns   map[string]*syncActivity
 	syncRemote func(string, string) *gitHubRemote
 	syncKeyMu  sync.Mutex
 	helpers    downloads

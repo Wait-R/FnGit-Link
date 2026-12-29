@@ -1,4 +1,4 @@
-FnGit Link 0.4.4-1
+FnGit Link 0.4.4-2
 Third-party software notices
 
 Go go1.26.12
