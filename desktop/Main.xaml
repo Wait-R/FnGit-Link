@@ -48,7 +48,7 @@
       <TextBlock Text="FN Connect 地址或局域网地址" Margin="0,6,0,8" FontWeight="SemiBold"/>
       <TextBox x:Name="Address" ToolTip="支持 FN Connect 入口、设备地址或应用地址"/>
       <TextBlock Text="例如  https://fnos.net/你的FNID    或    http://192.168.1.10:5666" FontSize="12" Foreground="#687789" Margin="0,7,0,17"/>
-      <WrapPanel><Button x:Name="Connect" Style="{StaticResource action}" Content="登录并连接" Margin="0,0,10,5"/><Button x:Name="CompleteLogin" Content="已登录，继续" Margin="0,0,10,5" Visibility="Collapsed"/><Button x:Name="OpenSession" Content="查看连接" Margin="0,0,10,5" Visibility="Collapsed"/><Button x:Name="Disconnect" Content="断开连接" Margin="0,0,0,5" Visibility="Collapsed"/><Button x:Name="Forget" Content="忘记登录" Margin="8,0,0,5"/></WrapPanel>
+      <WrapPanel><Button x:Name="Connect" Style="{StaticResource action}" Content="登录并连接" Margin="0,0,10,5"/><Button x:Name="CompleteLogin" Content="已登录，继续" Margin="0,0,10,5" Visibility="Collapsed"/><Button x:Name="RetrySession" Content="重新连接" Margin="0,0,10,5" Visibility="Collapsed"/><Button x:Name="OpenSession" Content="查看连接" Margin="0,0,10,5" Visibility="Collapsed"/><Button x:Name="Disconnect" Content="断开连接" Margin="0,0,0,5" Visibility="Collapsed"/><Button x:Name="Forget" Content="忘记登录" Margin="8,0,0,5"/></WrapPanel>
       <TextBlock Style="{StaticResource tip}" x:Name="SessionTip" Margin="0,12,0,0" Text="登录信息由内置浏览器保存。仅在可信局域网使用明文 HTTP。"/>
      </StackPanel></Border>
      <Border Style="{StaticResource card}" Background="#F9FBFF" BorderBrush="#DCE6FD"><StackPanel>

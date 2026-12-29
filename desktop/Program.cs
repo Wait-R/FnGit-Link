@@ -181,6 +181,8 @@ namespace FnGit {
    Find<Border>("Badge").Background=Color(s.Online?"#D5F5E9":"#E5EAF1");
    if(tray!=null)tray.Text=s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
    RenderForwards(s);
+   Visible("RetrySession",session!=null&&!s.Online&&login==null);
+   B("RetrySession").IsEnabled=!cloning;
    Visible("CompleteLogin",login!=null);Visible("Disconnect",s.Online||session!=null||login!=null);Visible("OpenSession",session!=null||login!=null);
    B("Refresh").IsEnabled=s.Online;B("Browse").IsEnabled=s.Online;
    Box("Address").IsReadOnly=s.Online||session!=null||login!=null;
@@ -193,7 +195,7 @@ namespace FnGit {
    if(changed||!s.Online){
     ResetCatalog();
     if(changed&&s.Online&&session!=null)session.Hide();
-    Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null||login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
+    Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
    }
   }
   async Task Guard(Func<Task> task){
@@ -293,6 +295,7 @@ namespace FnGit {
     if(item!=null&&state.Online)manager=await Web(manager,state.Origin+"/app/fngitlink/#name="+Uri.EscapeDataString(item.Name)+(item.Shared?"&owner="+item.Owner:""),n,false);
    });
    On("Connect",Connect);
+   On("RetrySession",RetrySession);
    On("CompleteLogin",async()=>{
     if(login==null)return;
     var uri=((WebView2)login.Content).Source;

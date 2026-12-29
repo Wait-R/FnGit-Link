@@ -126,6 +126,15 @@ namespace FnGit {
    Box("Address").Clear();entry=device="";
    Label("Message").Text="已清除登录信息。";
   }
+  async Task RetrySession(){
+   if(cloning||session==null||login!=null)return;
+   var latest=await Api(new{action="status"});
+   if(latest.Online||latest.Generation!=state.Generation){Render(latest);return;}
+   // 只重建已断开的会话，保留原有设备配置和自动连接偏好。
+   CloseSession();
+   Render(await Api(new{action="disconnect"}));
+   await Connect();
+  }
   async Task Connect(){
    if(cloning||login!=null||session!=null||state.Online)return;
    var input=Box("Address").Text.Trim();
@@ -479,6 +488,20 @@ namespace FnGit {
      if(!probeReport.Contains("共 1 项")||probeReport.Contains("fixture"))throw new Exception("模型检测异常");
     }
     RenderPreview("Map");
+    long old=state.Generation;
+    string savedID=state.Forwards[0].ID;
+    await RetrySession();
+    if(!state.Online||state.Generation!=old)throw new Exception("误重置了活跃连接");
+    Render(await Api(new{action="disconnect"}));
+    if(B("RetrySession").Visibility!=Visibility.Visible)throw new Exception("等待时缺少重连入口");
+    await RetrySession();
+    for(int i=0;i<90;++i){
+     await Task.Delay(150);
+     var s=await Api(new{action="status"});
+     if(s.Online){Render(s);break;}
+    }
+    if(!state.Online||state.Generation==old||state.Forwards.Length!=2||state.Forwards[0].ID!=savedID||!state.Forwards[0].Online||state.Forwards[1].Online||state.Devices[0].Services!=1)
+     throw new Exception("重新连接后链接、计数或暂停状态异常");
     Console.WriteLine("Forward list and pause verified.");
     Console.WriteLine("Embedded WebView2 paired, catalog and real Git clone verified.");
    }finally{

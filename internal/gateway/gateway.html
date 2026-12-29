@@ -58,7 +58,15 @@ async function meta(){try{
 const match=location.hash.match(/^#pair=([0-9]{1,5})\.([A-Z2-7]{26})$/);
 if(match)history.replaceState(null,'',location.pathname);
 $('reload').onclick=meta;meta();
-let stopped=false,retries=0,stopNow=()=>{},preferHTTP=false;
+let stopped=false,retries=0,stopNow=()=>{},preferHTTP=false,paired=false,retryTimer=null;
+// 网络恢复只唤醒已经排队的重试，避免并行创建两条通道。
+function resume(){
+ if(stopped||retryTimer===null)return;
+ clearTimeout(retryTimer);retryTimer=null;preferHTTP=false;bridge()
+}
+function stopBridge(){
+ stopped=true;clearTimeout(retryTimer);retryTimer=null;stopNow()
+}
 const validID=/^[A-Z2-7]{26}$/;
 function sendRequest(op,id,body,signal){
  const headers={'X-FnGit-Origin':origin};
@@ -80,7 +88,7 @@ function bridge(){
  let local,remote,httpID='',done=false,online=false,phase='飞牛网关',queue=[],size=0,sending=false,changed=false;
  $('state').className='state';$('state').textContent='正在连接';$('msg').textContent='正在验证飞牛网关。';
  const wait=setTimeout(()=>finish('等待'+phase+'超时。'),30000);
- function finish(reason){
+ function finish(reason,localFailure=false){
   if(done)return;done=true;clearTimeout(wait);controller.abort();
   if(local)local.close();if(remote)remote.close();
   if(httpID)sendRequest('close',httpID).catch(()=>{});
@@ -89,7 +97,11 @@ function bridge(){
   if(!stopped&&retries<12){
    const delay=Math.min(60,3*2**retries++)
    $('msg').textContent+=' '+delay+' 秒后第 '+retries+' 次重试。'
-   setTimeout(bridge,delay*1000)
+   retryTimer=setTimeout(()=>{retryTimer=null;bridge()},delay*1000)
+  }else if(!stopped&&paired&&!localFailure){
+   // 只在曾经成功连接且助手没有主动退出时低频重试，不重新提交任何业务请求。
+   $('msg').textContent+=' 每 5 分钟重试，网络恢复时提前重连。登录过期请在助手中重新登录。'
+   retryTimer=setTimeout(resume,300000)
   }else if(!stopped){$('msg').textContent+=' 请在助手内断开并重新登录。'}
  }
  stopNow=()=>finish('已断开');
@@ -98,7 +110,7 @@ function bridge(){
   if(local?.readyState!==1||local.bufferedAmount>16777216){finish('本机助手无法及时接收数据。');return}
   local.send(data);
   if(!online){
-    online=true;clearTimeout(wait);retries=0;
+    online=true;paired=true;clearTimeout(wait);retries=0;
     $('title').textContent='连接已建立';$('state').textContent='助手已连接';$('state').className='state ok';
     $('intro').textContent='请保留这个标签页，回到电脑助手选择 HTTP 端口或使用 Git。';
     $('msg').textContent='本机助手已接入。当前使用 '+(httpID?'HTTP 备用通道':'WebSocket')+'。'+(changed?'已适配网关转发的主机名。':'')+'关闭本页会停止转发。'
@@ -131,7 +143,7 @@ function bridge(){
  function attach(){
    if(done)return;
    phase='本机助手';$('msg').textContent='正在连接本机助手。请确认助手正在运行，并检查浏览器本地网络权限。';
-   try{local=new WebSocket('ws://127.0.0.1:'+match[1]+'/pair')}catch{finish('浏览器无法连接本机助手。');return}
+   try{local=new WebSocket('ws://127.0.0.1:'+match[1]+'/pair')}catch{finish('浏览器无法连接本机助手。',true);return}
    local.binaryType='arraybuffer';
    local.onopen=()=>{
     if(done)return;
@@ -147,7 +159,7 @@ function bridge(){
     }else if(remote?.readyState===1&&remote.bufferedAmount<=16777216)remote.send(e.data);
     else finish('飞牛 WebSocket 连接已中断。')
    };
-   local.onclose=local.onerror=()=>finish('本机助手已退出、配对已失效或浏览器拒绝本机连接。')
+   local.onclose=local.onerror=()=>finish('本机助手已退出、配对已失效或浏览器拒绝本机连接。',true)
  }
  async function fallback(){
    if(done)return;
@@ -179,8 +191,9 @@ function bridge(){
  }
  start()
 }
-$('end').onclick=()=>{stopped=true;stopNow();$('end').hidden=true};
-addEventListener('pagehide',()=>{stopped=true;stopNow()});
+$('end').onclick=()=>{stopBridge();$('end').hidden=true;$('msg').textContent='已断开此电脑。'};
+addEventListener('online',resume);
+addEventListener('pagehide',stopBridge);
 if(match)bridge()
 }
 </script></html>

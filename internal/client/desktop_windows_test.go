@@ -79,5 +79,5 @@ func TestWindowsDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Windows 桌面自检失败 %v %s", err, bytes.TrimSpace(out))
 	}
-	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测自检通过")
+	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测、断线重连与链接恢复自检通过")
 }
