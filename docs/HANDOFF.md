@@ -6,6 +6,8 @@
 
 ### 0.4.4 变更
 
+- 0.4.4-1 以当前注册成功的服务修正本机计数，暂停和移除时清理探测结果。Linux 设备窗口跟随当前连接代次。回归用 `TestGatewayDevices`、`TestMonitorRepublish`、`TestMonitorAccountChange` 以及 `linux_queue_test.py`。
+
 - 0.4.4-1 在 `internal/client/blob.go` 为低速 LFS 和 Release 下载限制上游预读，保留原响应语义。实测飞牛运行版本为 0.4.3-1，连接后再限速的旧助手出现延迟和双路提前结束，修复版同条件完整通过。用 `go test -race ./internal/client -run 'Test(NarrowDownload|BlobWindow|LiveLimitDownloads|SiteRateAcrossPeers|BandwidthMix)'` 复测。
 
 - 真实外网已测飞牛 0.4.3 与 0.4.4 Windows 双实例、本机上限、服务监测和静默流。新 FPK 仅本机构建。用户确认并保留数据升级后，再验证全站共享上限、设备列表及跨物理网络场景。

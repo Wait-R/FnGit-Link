@@ -715,9 +715,18 @@ def devices():
         for key,title in (("name","在线设备"),("transport","连接"),("count","服务数")):
             view.heading(key,text=title)
             view.column(key,width=172 if key=="name" else 108)
-        for item in online:
-            view.insert("","end",values=(("本机 · " if item["Local"] else "")+item["Name"],"WebSocket" if item["Transport"]=="ws" else "HTTP 备用",item["Services"]))
+        def refresh_devices(previous=None):
+            if not current.get("Online") or current.get("Generation") != gen:
+                win.destroy()
+                return
+            latest=current.get("Devices") or []
+            if latest!=previous:
+                view.delete(*view.get_children())
+                for item in latest:
+                    view.insert("","end",values=(("本机 · " if item["Local"] else "")+item["Name"],"WebSocket" if item["Transport"]=="ws" else "HTTP 备用",item["Services"]))
+            win.after(1000,lambda:refresh_devices(latest))
         view.pack(fill="both",expand=True)
+        refresh_devices()
     win.grab_set()
 watch=button(checks,"开启监测",toggle_watch)
 button(checks,"网关设备",devices)

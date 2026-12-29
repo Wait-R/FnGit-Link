@@ -38,7 +38,11 @@ func TestGatewayDevices(t *testing.T) {
 		w.WriteHeader(int(code.Load()))
 	}))
 	defer model.Close()
-	entry := operate(t, a, fmt.Sprintf(`{"action":"forward-add","target":%q}`, model.URL), 200).Forwards[0]
+	created := operate(t, a, fmt.Sprintf(`{"action":"forward-add","target":%q}`, model.URL), 200)
+	if len(created.Devices) != 2 || created.Devices[0].Services != 1 {
+		t.Fatal("发布后本机计数仍是注册前的快照")
+	}
+	entry := created.Forwards[0]
 	st := operate(t, b, list, 200)
 	if len(st.Devices) != 2 || !st.Devices[0].Local || st.Devices[1].Name != "渲染工作站" || st.Devices[1].Services != 1 || st.Forwards[0].Device != "渲染工作站" || st.Forwards[0].Target != "" || calls.Load() != 0 {
 		t.Fatal("设备归属或默认监测异常")
@@ -86,6 +90,40 @@ func TestGatewayDevices(t *testing.T) {
 	_, again := desktop("1000", dir)
 	if st := operate(t, again, list, 200); st.DeviceName != "渲染工作站" || st.Forwards[0].ID != entry.ID {
 		t.Fatal("别名或固定链接丢失")
+	}
+}
+
+func TestMonitorRepublish(t *testing.T) {
+	srv := nas(t)
+	dir := t.TempDir()
+	c, a := localAt(t, "127.0.0.1:0", dir)
+	c.EnableDesktop()
+	connectTestPeer(t, c, a, srv.URL, "1000", nil)
+	var code atomic.Int32
+	code.Store(204)
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(int(code.Load())) }))
+	defer mock.Close()
+	id := operate(t, a, fmt.Sprintf(`{"action":"forward-add","target":%q}`, mock.URL), 200).Forwards[0].ID
+	operate(t, a, fmt.Sprintf(`{"action":"forward-watch","ID":%q,"Generation":1,"Enabled":true}`, id), 200)
+	c.workers.Wait()
+	toggle := func(on bool) Status {
+		return operate(t, a, fmt.Sprintf(`{"action":"forward-toggle","ID":%q,"Enabled":%t}`, id, on), 200)
+	}
+	if st := toggle(false); st.Devices[0].Services != 0 || st.Forwards[0].Health != "" {
+		t.Fatal("暂停时状态异常")
+	}
+	code.Store(503)
+	if st := toggle(true); st.Devices[0].Services != 1 || st.Forwards[0].Health != "" {
+		t.Fatal("重新发布仍显示旧的成功结果")
+	}
+	operate(t, a, `{"action":"forward-list"}`, 200)
+	c.workers.Wait()
+	if st := operate(t, a, `{"action":"status"}`, 200); !strings.Contains(st.Forwards[0].Health, "HTTP 503") {
+		t.Fatal("没有复查")
+	}
+	operate(t, a, fmt.Sprintf(`{"action":"forward-delete","ID":%q}`, id), 200)
+	if len(c.fwd.prefs.Watch) != 0 || len(c.fwd.checks) != 0 {
+		t.Fatal("删除后仍占用监测名额")
 	}
 }
 

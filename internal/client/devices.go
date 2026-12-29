@@ -103,12 +103,20 @@ func (c *Client) setDevice(ctx context.Context, action, name, id string, on bool
 	return nil
 }
 
+// 暂停或下线时先作废结果。即便旧探测稍后完成，也不能覆盖重新发布后的状态。
+func (c *Client) forgetCheck(id string) {
+	if v := c.fwd.checks[id]; v != nil && v.cancel != nil {
+		v.cancel()
+	}
+	delete(c.fwd.checks, id)
+}
+
 // 由转发页的列表刷新触发。每条链接最多每分钟一次，同时最多三条，
 // 不占用控制锁等待网络，也不会在断线后把旧结果写入新连接。
 func (c *Client) checkServices() {
 	st := c.status()
 	c.forwardStatus(&st)
-	if !c.desktop || !st.Ready {
+	if !c.desktop || !st.Ready || c.fwd.prefsError {
 		return
 	}
 	live := map[string]bool{}
@@ -123,10 +131,7 @@ func (c *Client) checkServices() {
 	busy := 0
 	for id, v := range c.fwd.checks {
 		if !live[id] {
-			if v.cancel != nil {
-				v.cancel()
-			}
-			delete(c.fwd.checks, id)
+			c.forgetCheck(id)
 		} else if v.cancel != nil {
 			busy++
 		}

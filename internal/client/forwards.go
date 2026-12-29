@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -318,6 +319,16 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 		return errors.New("无法保存本机配置，未更改服务。")
 	}
 	if action == "forward-delete" || action == "forward-toggle" && !enabled {
+		c.forgetCheck(id)
+		if action == "forward-delete" && c.fwd.prefs.Watch[id] {
+			delete(c.fwd.prefs.Watch, id)
+			if saveLocal(c.deviceFile(), c.fwd.prefs) != nil {
+				c.fwd.prefsError = true
+				for key := range c.fwd.checks {
+					c.forgetCheck(key)
+				}
+			}
+		}
 		c.mu.Lock()
 		if run := c.fwd.live[id]; run != nil {
 			run.cancel()
@@ -342,7 +353,15 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 }
 func (c *Client) forwardStatus(st *Status) {
 	st.Warning = c.fwd.warning
-	st.Devices = c.fwd.devices
+	// 列表快照取得后才会恢复发布。用当前成功注册的服务数修正本机这一行。
+	if st.Online {
+		st.Devices = slices.Clone(c.fwd.devices)
+		for i, d := range st.Devices {
+			if d.Local {
+				st.Devices[i].Services = len(c.fwd.live)
+			}
+		}
+	}
 	st.DeviceName = c.fwd.prefs.Alias
 	st.Forwards = []Forward{}
 	st.Ready = c.fwd.profile != "" && st.Online
@@ -365,7 +384,7 @@ func (c *Client) forwardStatus(st *Status) {
 	}
 	for i := range st.Forwards {
 		row := &st.Forwards[i]
-		row.Watching = c.fwd.prefs.Watch[row.ID]
+		row.Watching = !c.fwd.prefsError && c.fwd.prefs.Watch[row.ID]
 		if result := c.fwd.checks[row.ID]; row.Online && row.Watching && result != nil {
 			row.Health = result.report
 		}

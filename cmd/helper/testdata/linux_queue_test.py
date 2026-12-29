@@ -40,6 +40,29 @@ class QueueTest(unittest.TestCase):
         self.ui["act"]("status")
         self.assertFalse(self.jobs.empty(), "所有请求已结束，应允许继续")
 
+    def test_devices_live(self):
+        script = Path(__file__).resolve().parents[1] / "linux.py"
+        module = ast.parse(script.read_text(encoding="utf-8"))
+        module.body = [node for node in module.body if isinstance(node, ast.FunctionDef)
+                       and node.name == "devices"]
+        win, view = Mock(), Mock()
+        current = dict(Online=True, Generation=1, Devices=[
+            dict(Local=True, Name="工作站", Transport="ws", Services=1)])
+        ui = dict(tk=Mock(), ttk=Mock(), root=Mock(), field=Mock(), line=Mock(),
+                  current=current, button=Mock())
+        ui["tk"].Toplevel.return_value = win
+        ui["ttk"].Treeview.return_value = view
+        view.get_children.return_value = []
+        exec(compile(module, str(script), "exec"), ui)
+        ui["devices"]()
+        self.assertEqual(view.insert.call_args.kwargs["values"], ("本机 · 工作站", "WebSocket", 1))
+        current["Devices"] = [dict(Local=False, Name="电脑", Transport="http", Services=2)]
+        win.after.call_args.args[1]()
+        self.assertEqual(view.insert.call_args.kwargs["values"], ("电脑", "HTTP 备用", 2))
+        current["Generation"] = 2
+        win.after.call_args.args[1]()
+        win.destroy.assert_called_once()
+
     def test_followup(self):
         self.ui["act"]("status")
         self.jobs.get_nowait()
