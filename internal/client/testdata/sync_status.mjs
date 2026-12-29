@@ -34,6 +34,10 @@ await ctx.refreshSync()
 assert.equal(detail.textContent,response.Detail)
 assert.equal(panel.innerHTML,'保留已展开的历史')
 assert.equal(delay,6000)
+response={...status,Detail:'正在上传 GitHub LFS 对象 · 当前对象已读 50% · 本轮已运行 12 秒'}
+await ctx.refreshSync()
+assert.equal(detail.textContent,response.Detail)
+assert.equal(panel.innerHTML,'保留已展开的历史')
 // 连接无响应时应说明显示的是旧结果，并保留下一轮轮询。
 const normal=ctx.api
 ctx.api=(_,body,signal)=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('timeout'))))

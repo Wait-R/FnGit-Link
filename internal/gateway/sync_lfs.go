@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Inspect new history, including deleted files. Stream the revision walk so
@@ -100,7 +101,7 @@ func (g *Gateway) syncLargeFiles(ctx context.Context, r *gitHubRemote, dir, work
 				continue
 			}
 			seen[oid] = true
-			if e = r.transferLFS(ctx, dir, lfsObject{oid, n}, tip != right); e != nil {
+			if e = g.transferLFS(ctx, r, dir, lfsObject{oid, n}, tip != right); e != nil {
 				return e
 			}
 		}
@@ -131,13 +132,27 @@ type lfsAction struct {
 	Header map[string]string
 }
 
-func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObject, needPush bool) error {
+// 每次传输独占计数。HTTP 请求取消后即使仍有读操作，也不会覆盖下一次传输。
+type lfsProgress struct {
+	size int64
+	read atomic.Int64
+}
+
+func (p *lfsProgress) Write(b []byte) (int, error) {
+	p.read.Add(int64(len(b)))
+	return len(b), nil
+}
+
+func (g *Gateway) transferLFS(ctx context.Context, r *gitHubRemote, dir string, obj lfsObject, needPush bool) error {
 	path := blobName(dir, "lfs", obj.OID)
 	st, e := os.Stat(path)
 	present := e == nil && st.Size() == obj.Size
 	if present && !needPush {
 		return nil
 	}
+	g.syncStep(dir, "核对 GitHub LFS 对象")
+	defer g.syncStep(dir, "核对并传输 Git LFS 对象")
+	progress := &lfsProgress{size: obj.Size}
 	op := "download"
 	if present {
 		op = "upload"
@@ -157,17 +172,28 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 	if e := decodeHub(res.Body, &batch); e != nil {
 		return e
 	}
-	if len(batch.Objects) != 1 || batch.Objects[0].lfsObject != obj || batch.Objects[0].Error != nil {
+	if len(batch.Objects) != 1 || batch.Objects[0].lfsObject != obj {
+		return errors.New("GitHub LFS 返回的对象与请求不符")
+	}
+	// 批量接口本身可能成功，具体对象仍可能超时、限流或暂时不可用。
+	if failure := batch.Objects[0].Error; failure != nil {
+		if code := failure.Code; code == 408 || code == 429 || code >= 500 && code <= 599 {
+			return hubHTTPError(&http.Response{StatusCode: code, Header: res.Header}, false)
+		}
 		return errors.New("GitHub 缺少 LFS 对象或配额不足")
 	}
 	actions := batch.Objects[0].Actions
 	if op == "download" {
+		g.syncProgress(dir, "下载 GitHub LFS 对象", progress)
 		response, err := r.lfsAction(ctx, actions[op], "GET", nil, 0, obj.OID)
 		if err != nil {
 			return err
 		}
 		defer response.Body.Close()
-		if item, err := saveBlob(dir, "lfs", response.Body, obj.OID, obj.Size); err != nil {
+		if item, err := saveBlob(dir, "lfs", io.TeeReader(response.Body, progress), obj.OID, obj.Size); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if item.Size < obj.Size && item.SHA256 != "" {
 				return temporary("GitHub LFS 下载中断")
 			}
@@ -184,12 +210,14 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 			return errors.New("找不到本地 LFS 对象")
 		}
 		defer f.Close()
-		response, e := r.lfsAction(ctx, a, "PUT", f, obj.Size, obj.OID)
+		g.syncProgress(dir, "上传 GitHub LFS 对象", progress)
+		response, e := r.lfsAction(ctx, a, "PUT", io.TeeReader(f, progress), obj.Size, obj.OID)
 		if e != nil {
 			return e
 		}
 		response.Body.Close()
 		if check {
+			g.syncStep(dir, "校验 GitHub LFS 上传结果")
 			b, _ := json.Marshal(obj)
 			res, e := r.lfsAction(ctx, verify, "POST", bytes.NewReader(b), int64(len(b)), obj.OID)
 			if e != nil {
@@ -239,6 +267,9 @@ func (r *gitHubRemote) lfsAction(ctx context.Context, a lfsAction, method string
 	req.ContentLength = size
 	res, e := r.client.Do(req)
 	if e != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, temporary("GitHub LFS 连接失败")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {

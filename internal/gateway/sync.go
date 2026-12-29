@@ -316,13 +316,18 @@ func (g *Gateway) configureSync(w http.ResponseWriter, r *http.Request, uid stri
 type syncActivity struct {
 	cancel context.CancelFunc
 	step   string
+	lfs    *lfsProgress
 }
 
 func (g *Gateway) syncStep(dir, step string) {
+	g.syncProgress(dir, step, nil)
+}
+
+func (g *Gateway) syncProgress(dir, step string, lfs *lfsProgress) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if active := g.syncRuns[dir]; active != nil {
-		active.step = step
+		active.step, active.lfs = step, lfs
 	}
 }
 
@@ -331,7 +336,11 @@ func (g *Gateway) syncStatus(dir string) syncView {
 	if v.Status == "running" {
 		g.mu.Lock()
 		if active := g.syncRuns[dir]; active != nil && active.step != "" {
-			v.Detail = fmt.Sprintf("正在%s · 本轮已运行 %d 秒", active.step, max(int64(0), time.Now().Unix()-v.Started))
+			step := active.step
+			if p := active.lfs; p != nil && p.size > 0 {
+				step += fmt.Sprintf(" · 当前对象已读 %d%%", min(100, p.read.Load()*100/p.size))
+			}
+			v.Detail = fmt.Sprintf("正在%s · 本轮已运行 %d 秒", step, max(int64(0), time.Now().Unix()-v.Started))
 		}
 		g.mu.Unlock()
 	}
