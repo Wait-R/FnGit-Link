@@ -8,6 +8,8 @@
 
 - 实测出现长时间读取后自动重试和 HTTP 401 暂停。后续源码将 Git 退出后的只读授权核对独立显示，限制为 20 秒。保留 Git 命令原有限速判断和整轮时间上限。用 `TestSyncGitDiagnosis`、`TestSyncGitDiagnosisTimeout`、`TestSyncCredentialRecovery` 区分核对超时、用户取消和凭据拒绝。不要把 Git 输出和上游正文写入日志。
 
+- 网页状态刷新按仓库页面和请求顺序核对结果。后续源码在读取超时或失败时保留上次结果并显示警告，切换阶段和插入新历史时保留原记录展开状态。用 `node internal/client/testdata/sync_status.mjs` 检查迟到的响应不会覆盖暂停状态，限流结束后操作会重新可用。
+
 - 0.4.4-2 的[构建指纹和回归范围](0.4.4-验收记录.md#044-2-交付核验)。服务端同步进度通过 `syncStatus` 从内存读取。仅记录固定阶段，配置文件保留原有结构。测试 `TestSyncCancelDuringRequest` 让 HTTP 请求阻塞，确认主动取消不会被误报成连接超时。`node internal/client/testdata/sync_status.mjs` 检查更新阶段文字、保留已展开记录及切换仓库后忽略旧响应。此用例也随 `TestPageScripts` 运行。
 - `sync_refs.go` 只解读 `git push --porcelain` 的状态。没有明确拒绝时先只读检查仓库，再走退避和全量引用核对，避免回执丢失后盲目推送。不可在日志中记录 Git 输出。用 `TestSyncGitPushOutcome` 和 `TestSyncLostResponse` 复查。
 

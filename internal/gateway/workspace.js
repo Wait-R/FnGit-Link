@@ -92,9 +92,9 @@ async function copy(value){
  }
  toast('已复制到剪贴板')
 }
-async function api(path,body){
+async function api(path,body,signal){
  if(q.owner&&(path==='repository'||path.startsWith('repository?')||path==='sync'))path+=(path.includes('?')?'&':'?')+'owner='+encodeURIComponent(q.owner)
- const res=await fetch(base+'/v1/'+path,{method:body?'POST':'GET',redirect:'error',mode:'same-origin',credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json','X-FnGit-Origin':origin}:{},body:body?JSON.stringify(body):undefined});
+ const res=await fetch(base+'/v1/'+path,{signal,method:body?'POST':'GET',redirect:'error',mode:'same-origin',credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json','X-FnGit-Origin':origin}:{},body:body?JSON.stringify(body):undefined});
  let j;try{j=await res.json()}catch{throw Error('请重新登录飞牛，并从应用中心打开 FnGit Link。')}
  if(!res.ok)throw Error(j.error||'请求失败');
  return j
@@ -416,13 +416,16 @@ function settingsExtras(m){
 function syncPanel(){
  const m=data.repo,s=data.sync||{},enabled=s.Enabled,paused=s.Paused
  const ready=m.State==='active'&&data.backend==='Git Smart HTTP',secure=origin.startsWith('https://')
- const busy=['running','queued'].includes(s.Status)
+ const busy=['running','queued'].includes(s.Status),attention=paused&&s.Status==='attention'
  const limited=s.Limited&&s.Next>Date.now()/1000
+ const tokenLabel=enabled||paused?'更换令牌并同步':'启用同步'
+ const offerToken=attention||!(enabled||paused)
  const stamp=n=>new Date(n*1000).toLocaleString('zh-CN',{hour12:false})
  const label=st=>({queued:'等待执行',running:'同步中',canceled:'已取消',paused:'已暂停',attention:'需要处理',ok:'已完成',off:'已关闭',error:'读取失败'})[st]||'已关闭'
  const commit=hash=>hash?`<code title="${h(hash)}">${h(hash.slice(0,12))}</code>`:'已删除或不存在'
  const history=s.History||[]
- return `<div class="bar"><h3>GitHub 双向同步</h3><span class="pill">${s.Attempts?'等待重试':label(s.Status)}</span><div class="grow"></div>${a({name:m.Name,view:'conflicts'},'处理冲突'+badge(s.Conflicts),'button small')}${btn('syncRefresh','刷新状态','small')}</div>
+ return `<div class="bar"><h3>GitHub 双向同步</h3><span class="pill">${attention?'已暂停 · 需要处理':s.Attempts?'等待重试':label(s.Status)}</span><div class="grow"></div>${a({name:m.Name,view:'conflicts'},'处理冲突'+badge(s.Conflicts),'button small')}${btn('syncRefresh','刷新状态','small')}</div>
+ <p id="sync-stale" class="hint caution" role="status" hidden>状态刷新失败，当前显示上次读取的结果。请检查网络后点「刷新状态」。若飞牛登录已失效，请从应用中心重新打开。</p>
  ${s.Repo?`<p><b>${h(s.Repo)}</b>${enabled&&!s.Attempts?' · 每 5 分钟':''}</p>
  <small>${s.Last?'上次完成 '+stamp(s.Last):'尚未完成同步'}${s.Next?(s.Attempts?' · 自动重试 ':' · 预计下次 ')+stamp(s.Next):''}</small>
  <p>已记录 ${s.Refs} 个分支和标签 · ${s.Issues} 条 Issue 和 PR · ${s.Releases} 个 Release · ${s.Assets} 个附件</p>`:''}
@@ -430,30 +433,38 @@ function syncPanel(){
  ${s.Detail?`<p id="sync-detail" class="hint ${['attention','error'].includes(s.Status)?'caution':''}">${h(s.Detail)}</p>`:''}
  ${!ready?'<p>仅支持使用系统 Git 的可写仓库。</p>':!secure?'<p>配置令牌请从 HTTPS 飞牛页面打开此仓库。</p>':''}
  <div class="bar">
- ${ready&&secure&&!busy&&!limited?btn('syncEnable',enabled||paused?'更换令牌并同步':'启用同步',enabled||paused?'':'primary'):ready&&!secure&&!enabled&&!paused?'<button disabled>启用同步</button>':''}
+ ${ready&&!busy&&!limited&&secure?btn('syncEnable',tokenLabel,offerToken?'primary':''):''}
+ ${ready&&!secure&&offerToken?`<button disabled>${tokenLabel}</button>`:''}
  ${enabled&&!busy&&!limited?btn('syncNow','立即同步'):''}
  ${limited?'<small>GitHub 限流中，到期后可再次提交同步请求。</small>':''}
  ${paused&&ready?btn('syncScope','修改同步范围'):''}
- ${enabled?btn('syncPause','暂停同步'):paused&&ready&&!limited?btn('syncResume','恢复同步','primary'):''}
+ ${enabled?btn('syncPause','暂停同步'):paused&&ready&&!limited?btn('syncResume','恢复同步',attention?'':'primary'):''}
  ${enabled||paused?btn('syncDisable','停止并清除令牌','red'):''}</div>
- ${history.length?`<h4>最近运行记录 · ${history.length} / 20</h4>${history.map((r,i)=>`<details class="run" ${!i&&r.Status==='attention'?'open':''}><summary>${stamp(r.Started)} · ${h(r.Trigger)} · ${label(r.Status)} · ${Math.max(0,r.Finished-r.Started)} 秒</summary>
+ ${history.length?`<h4>最近运行记录 · ${history.length} / 20</h4>${history.map((r,i)=>`<details class="run" data-run="${h([r.Started,r.Finished,r.Trigger,r.Status].join('/'))}" ${!i&&r.Status==='attention'?'open':''}><summary>${stamp(r.Started)} · ${h(r.Trigger)} · ${label(r.Status)} · ${Math.max(0,r.Finished-r.Started)} 秒</summary>
  <p>分支与标签 · 推送 ${r.Sent} · 拉取 ${r.Received} · 自动合并 ${r.Merged} · 需处理 ${r.Failed}</p>
  <p>${h(r.Detail)}</p>${(r.Failures||[]).map(f=>`<div class="ref-failure"><b>${h(f.Ref)}</b> · ${h(f.Message)}<br>飞牛 ${commit(f.NAS)} · GitHub ${commit(f.Hub)}</div>`).join('')}
  ${r.Failed?'<small>最多显示 10 条。网络中断后会重新核对两端。分支内容冲突时请在本地合并后普通推送。LFS 失败时先核对对象和校验结果。</small>':''}</details>`).join('')}`:''}`
 }
-let syncPoll
+let syncPoll,syncRead
 function scheduleSync(){
  clearTimeout(syncPoll)
- if(!data.sync?.Enabled||!$('sync-panel'))return
+ const s=data.sync
+ if(!s||!(s.Enabled||s.Paused&&s.Limited)||!$('sync-panel'))return
  const id=seq
- syncPoll=setTimeout(()=>{if(id===seq){if(document.hidden||modal.open||saving)scheduleSync();else refreshSync()}},['queued','running'].includes(data.sync.Status)?6000:30000)
+ syncPoll=setTimeout(()=>{if(id===seq){if(document.hidden||modal.open||saving)scheduleSync();else refreshSync()}},['queued','running'].includes(s.Status)?6000:30000)
 }
 async function refreshSync(manual=false){
  const id=seq,panel=$('sync-panel')
  if(!panel)return
+ // 手动刷新可抢先于下一次轮询。只取消过时的状态查询，不打断后台同步。
+ clearTimeout(syncPoll)
+ syncRead?.abort()
+ const read=syncRead=new AbortController()
+ const timer=setTimeout(()=>read.abort(),15000)
  try{
-  const s=await api('sync?'+new URLSearchParams({owner:uid,name:data.repo.Name}))
-  if(id!==seq)return
+  const s=await api('sync?'+new URLSearchParams({owner:uid,name:data.repo.Name}),undefined,read.signal)
+  if(id!==seq||syncRead!==read)return
+  $('sync-stale').hidden=true
   const raw=JSON.stringify(s)
   if(raw!==JSON.stringify(data.sync)){
    // 运行中只有阶段或秒数改变时保留已展开的历史、键盘焦点和滚动位置。
@@ -461,11 +472,25 @@ async function refreshSync(manual=false){
    const onlyProgress=detail&&s.Status==='running'&&s.Detail&&raw===JSON.stringify({...data.sync,Detail:s.Detail})
    data.sync=s
    if(onlyProgress)detail.textContent=s.Detail
-   else panel.innerHTML=syncPanel()
+   else{
+    // 新一轮插到列表首位时，按同一条记录恢复展开状态，不按行号匹配。
+    const prior=new Map(Array.from(panel.querySelectorAll('details.run'),el=>[el.dataset.run,el.open]))
+    panel.innerHTML=syncPanel()
+    for(const el of panel.querySelectorAll('details.run')){
+     if(prior.has(el.dataset.run))el.open=prior.get(el.dataset.run)
+    }
+   }
   }
   if(manual)toast('同步状态已刷新')
- }catch(e){if(id===seq&&manual)toast(e.message)}
- finally{if(id===seq)scheduleSync()}
+ }catch{
+  if(id===seq&&syncRead===read)$('sync-stale').hidden=false
+ }finally{
+  clearTimeout(timer)
+  if(syncRead===read){
+   syncRead=null
+   if(id===seq)scheduleSync()
+  }
+ }
 }
 function scopeInputs(){
  return `<p>分支、标签与 Git LFS 始终同步。暂停后可以单独调整以下范围。</p>
@@ -477,7 +502,7 @@ function scopeInputs(){
 }
 function setupSync(){
  const repo=data.sync?.Repo||''
- open('启用 GitHub 双向同步',`<label>GitHub 仓库<input name="Repo" value="${h(repo)}" ${repo?'readonly':''} required placeholder="owner/repo"></label>
+ open(data.sync?.Enabled||data.sync?.Paused?'更换 GitHub 令牌并同步':'启用 GitHub 双向同步',`<label>GitHub 仓库<input name="Repo" value="${h(repo)}" ${repo?'readonly':''} required placeholder="owner/repo"></label>
  <label>个人访问令牌<input type="password" name="Token" autocomplete="new-password" maxlength="512" required></label>
  <small>请先核对两端 Git 对象格式相同，使用仅限此仓库的令牌，授予 Contents、Issues、Pull requests 读写权限。停用后会清除保存的凭据。</small>
  ${scopeInputs()}
