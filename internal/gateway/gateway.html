@@ -26,7 +26,7 @@ hr{border:0;border-top:1px solid var(--border);margin:18px 0}.branch{border-top:
 <article><div class="line"><h2 style="margin:0">我的仓库</h2><button class="sub" style="margin-left:auto;padding:6px 13px" id="reload">刷新</button></div>
 <p id="owner" class="small">正在读取仓库</p><div id="refs"></div>
 <hr><small>请在桌面助手的「Git 仓库」中打开仓库管理。连接页用于传输，关闭后需要重新连接。</small></article></div>
-<footer><span>FnGit Link · 0.4.4</span><span>飞牛统一网关</span></footer></main>
+<footer><span>FnGit Link · 0.4.4-1</span><span>飞牛统一网关</span></footer></main>
 <div id="workspace" hidden></div>
 <script>
 if(document.documentElement){
@@ -41,8 +41,8 @@ if(!/^#pair=[0-9]{1,5}\.[A-Z2-7]{26}$/.test(location.hash)){
  document.querySelector('main').remove();
  document.querySelector('style').remove();
  document.getElementById('workspace').hidden=false;
- const css=document.createElement('link');css.rel='stylesheet';css.href='/app/fngitlink/workspace.css?v=0421';document.head.append(css);
- const app=document.createElement('script');app.src='/app/fngitlink/workspace.js?v=0421';document.body.append(app);
+ const css=document.createElement('link');css.rel='stylesheet';css.href='/app/fngitlink/workspace.css?v=0441';document.head.append(css);
+ const app=document.createElement('script');app.src='/app/fngitlink/workspace.js?v=0441';document.body.append(app);
 }else{
 const $=id=>document.getElementById(id),base='/app/fngitlink',origin=location.origin;
 $('address').textContent=origin+base+'/';

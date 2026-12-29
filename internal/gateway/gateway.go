@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -147,6 +148,10 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 	s.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/ready" {
 			w.Header().Set("X-FnGit-Transport", transport)
+			if g.helpers.Version != "" {
+				w.Header().Set("X-FnGit-Version", g.helpers.Version)
+			}
+			w.Header().Set("X-FnGit-Bulk-KiB", strconv.Itoa(g.pace.Rate()))
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

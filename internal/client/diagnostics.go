@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -83,23 +84,42 @@ func (c *Client) mapping(ctx context.Context, dir string) string {
 	return "origin 已映射至当前助手"
 }
 
-func probeChannel(ctx context.Context, s *link.Socket) (string, bool) {
+var releaseVersion = regexp.MustCompile(`^[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-[0-9]{1,4})?$`)
+
+// 只采纳远端报告的版本号与有效限速值，禁止将未知响应头原文复制到报告。
+func siteReport(h http.Header) string {
+	version, rate := "未报告", "未报告"
+	if v := h.Get("X-FnGit-Version"); releaseVersion.MatchString(v) && len(h.Values("X-FnGit-Version")) == 1 {
+		version = v
+	}
+	if raw := h.Get("X-FnGit-Bulk-KiB"); len(h.Values("X-FnGit-Bulk-KiB")) == 1 {
+		if n, err := strconv.Atoi(raw); err == nil && strconv.Itoa(n) == raw && link.ValidRate(n) {
+			rate = "不限速"
+			if n > 0 {
+				rate = fmt.Sprintf("%d KiB/s", n)
+			}
+		}
+	}
+	return "飞牛版本    " + version + "    全站大文件上限    " + rate
+}
+
+func probeChannel(ctx context.Context, s *link.Socket) (string, string, bool) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://link/ready", nil)
 	res, e := s.Transport.RoundTrip(req)
 	if e != nil {
-		return "未响应，请检查网络和登录", false
+		return "未响应，请检查网络和登录", "", false
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusNoContent {
-		return "握手异常，请重新登录", false
+		return "握手异常，请重新登录", "", false
 	}
 	switch res.Header.Get("X-FnGit-Transport") {
 	case "ws":
-		return "WebSocket", true
+		return "WebSocket", siteReport(res.Header), true
 	case "http":
-		return "HTTP 备用通道", true
+		return "HTTP 备用通道", siteReport(res.Header), true
 	default:
-		return "已连通，旧版飞牛端未报告通道类型", true
+		return "已连通，旧版飞牛端未报告通道类型", siteReport(res.Header), true
 	}
 }
 
@@ -110,6 +130,7 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 	s, m, reconnects, last, pending := c.peer, c.traffic, c.reconnects, c.lastFailure, c.ticket != ""
 	c.mu.RUnlock()
 	state := "未连接，请先登录飞牛"
+	site := ""
 	if pending {
 		state = "等待配对，请检查登录或连接窗口"
 	}
@@ -122,8 +143,9 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 	}
 	if s != nil && !s.IsClosed() {
 		active = s.NumStreams()
-		transport, ok := probeChannel(ctx, s)
+		transport, settings, ok := probeChannel(ctx, s)
 		if ok {
+			site = "\n" + settings
 			state = fmt.Sprintf("%s  ·  往返 %d ms", transport, time.Since(start).Milliseconds())
 		} else {
 			state = transport
@@ -152,6 +174,7 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 	c.mu.RLock()
 	if c.peer != s {
 		state = "诊断期间连接变化，请重新检查"
+		site = ""
 	}
 	c.mu.RUnlock()
 	if last == "" {
@@ -161,5 +184,5 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 	if c.pace.Rate() > 0 {
 		rate = fmt.Sprintf("%d KiB/s", c.pace.Rate())
 	}
-	return fmt.Sprintf("Fn统一网关 0.4.4  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机 Git    %s\nGit LFS    %s\n仓库映射    %s\n大文件下载    %s\n最近异常    %s", state, active, reconnects, down, up, git, lfs, mapping, rate, last)
+	return fmt.Sprintf("Fn统一网关 0.4.4-1  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s%s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机 Git    %s\nGit LFS    %s\n仓库映射    %s\n本机大文件上限    %s\n最近异常    %s", state, site, active, reconnects, down, up, git, lfs, mapping, rate, last)
 }
