@@ -38,7 +38,13 @@ try {
         foreach($item in $files) { $notices += (Get-Content -LiteralPath $item.FullName -Raw) }
     }
     $notices += @('','Microsoft Edge WebView2 SDK 1.0.2903.40 (x64)','Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.Wpf.dll, WebView2Loader.dll','Copyright Microsoft Corporation. All rights reserved.','https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40/license','The Microsoft Edge WebView2 Runtime is installed separately.')
-    $notices | Set-Content -Encoding utf8NoBOM -LiteralPath dist/THIRD-PARTY-NOTICES.txt
+    # 与仓库中的文本统一为 LF。只写入 dist，避免归档时覆盖工作区里的编辑。
+    $noticeText = (($notices -join "`n") + "`n").ReplaceLineEndings("`n")
+    Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath dist/THIRD-PARTY-NOTICES.txt -Value $noticeText
+    if (!(Test-Path -LiteralPath THIRD-PARTY-NOTICES.txt) -or
+        (Get-Content -LiteralPath THIRD-PARTY-NOTICES.txt -Raw).ReplaceLineEndings("`n") -cne $noticeText) {
+        Write-Warning '第三方声明与仓库不同，请核对 dist/THIRD-PARTY-NOTICES.txt 的版本与依赖后同步仓库。'
+    }
 } finally {
     $env:GOOS = $oldGoOS
     $env:GOARCH = $oldGoArch

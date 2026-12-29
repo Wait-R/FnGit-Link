@@ -164,7 +164,7 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 
 使用独立的 `pwsh` 进程可避免 `build.ps1` 切换到 Linux 交叉编译环境后影响本机测试。流程会生成 Windows 单文件、Linux 助手，并将两者嵌入 x86 FPK。归档脚本生成离线 ZIP、源码 ZIP 和校验清单。归档前检查 `docs/` 等打包目录中没有本机私有资料。`.tools/`、`build/`、`dist/` 均不随 Git 克隆，旧电脑临时自动化脚本和截图也不在源码内。
 
-升级版本时先运行 `git grep -n -F '0.4.4' -- package cmd desktop internal README.md`，同步更新 manifest、两端界面、控制台和网页版本。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
+升级版本时先运行 `git grep -n -F '0.4.4-1' -- package cmd desktop internal README.md THIRD-PARTY-NOTICES.txt`，同步更新 manifest、两端界面、控制台、网页和第三方声明版本。`bundle.ps1` 统一声明的换行符，发现生成内容与仓库不同会提示。请核对版本与依赖后同步根目录的声明，脚本不覆盖工作区文件。保留历史验收记录。飞牛不接受同版本覆盖。重新打包后重新计算 SHA-256，现有未签名包的安装确认仅适用于已核对的文件。构建脚本不会安装应用。
 
 ## 4. 目前验证到哪里
 
