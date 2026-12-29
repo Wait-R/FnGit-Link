@@ -162,7 +162,7 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 	}
 	actions := batch.Objects[0].Actions
 	if op == "download" {
-		response, err := r.lfsAction(ctx, actions[op], "GET", nil, 0)
+		response, err := r.lfsAction(ctx, actions[op], "GET", nil, 0, obj.OID)
 		if err != nil {
 			return err
 		}
@@ -174,19 +174,24 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 			return errors.New("GitHub LFS 下载或 SHA-256 校验失败")
 		}
 	} else if a, ok := actions[op]; ok {
+		// 先核对可选的校验操作，避免每轮都传完整个对象后才发现地址不受支持。
+		verify, check := actions["verify"]
+		if check && !r.validLFSAction(verify.Href, "POST", obj.OID) {
+			return errors.New("拒绝未知的 LFS 校验端点")
+		}
 		f, e := os.Open(path)
 		if e != nil {
 			return errors.New("找不到本地 LFS 对象")
 		}
 		defer f.Close()
-		response, e := r.lfsAction(ctx, a, "PUT", f, obj.Size)
+		response, e := r.lfsAction(ctx, a, "PUT", f, obj.Size, obj.OID)
 		if e != nil {
 			return e
 		}
 		response.Body.Close()
-		if v, ok := actions["verify"]; ok {
+		if check {
 			b, _ := json.Marshal(obj)
-			res, e := r.lfsAction(ctx, v, "POST", bytes.NewReader(b), int64(len(b)))
+			res, e := r.lfsAction(ctx, verify, "POST", bytes.NewReader(b), int64(len(b)), obj.OID)
 			if e != nil {
 				return e
 			}
@@ -196,9 +201,26 @@ func (r *gitHubRemote) transferLFS(ctx context.Context, dir string, obj lfsObjec
 	return nil
 }
 
-func (r *gitHubRemote) lfsAction(ctx context.Context, a lfsAction, method string, in io.Reader, size int64) (*http.Response, error) {
-	u, e := url.Parse(a.Href)
-	if e != nil || (!safeStorage(u) && !strings.HasPrefix(a.Href, r.gitURL+"/info/lfs/")) {
+// GitHub 将上传后的校验放在独立域名。只接受对应仓库和对象的 POST，
+// 不把它用作文件存储地址，也不向它传递批量接口的仓库令牌。
+func (r *gitHubRemote) validLFSAction(href, method, oid string) bool {
+	u, err := url.Parse(href)
+	if err != nil || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	if strings.EqualFold(u.Hostname(), "lfs.github.com") {
+		if method != "POST" || u.Scheme != "https" || !strings.EqualFold(u.Host, "lfs.github.com") ||
+			!validGitHubSlug(r.slug) || !objectID.MatchString(oid) || u.RawPath != "" {
+			return false
+		}
+		slug, ok := strings.CutSuffix(u.Path, "/objects/"+oid+"/verify")
+		return ok && strings.EqualFold(slug, "/"+r.slug)
+	}
+	return safeStorage(u) || strings.HasPrefix(href, r.gitURL+"/info/lfs/")
+}
+
+func (r *gitHubRemote) lfsAction(ctx context.Context, a lfsAction, method string, in io.Reader, size int64, oid string) (*http.Response, error) {
+	if !r.validLFSAction(a.Href, method, oid) {
 		return nil, errors.New("拒绝未知的 LFS 存储端点")
 	}
 	req, e := http.NewRequestWithContext(ctx, method, a.Href, in)
@@ -210,6 +232,9 @@ func (r *gitHubRemote) lfsAction(ctx context.Context, a lfsAction, method string
 	}
 	if method == "POST" {
 		req.Header.Set("Content-Type", lfsMime)
+		req.Header.Set("Accept", lfsMime)
+	} else if method == "PUT" && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/octet-stream")
 	}
 	req.ContentLength = size
 	res, e := r.client.Do(req)
