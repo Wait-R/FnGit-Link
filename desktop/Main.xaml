@@ -32,7 +32,7 @@
    </StackPanel>
    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,16,24">
     <TextBlock Foreground="#566982" FontSize="12" x:Name="Listen"/>
-    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.4-2</TextBlock>
+    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.4-3</TextBlock>
    </StackPanel>
   </DockPanel>
   <Grid Grid.Column="1" Margin="30,24,30,18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
