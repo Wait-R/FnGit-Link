@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 只读取 Git 的机器可读状态标记。不要把 Git 输出、远程地址或响应正文写入运行记录。
-func (r *gitHubRemote) gitFailure(ctx context.Context, verb, output string) error {
+func (g *Gateway) gitFailure(ctx context.Context, dir string, r *gitHubRemote, verb, output string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -34,8 +35,18 @@ func (r *gitHubRemote) gitFailure(ctx context.Context, verb, output string) erro
 		}
 	}
 	// 推送丢失回执时远端可能已经落盘。确认授权和限流状态，然后交给下一轮重新读取。
-	res, err := r.send(ctx, "GET", r.api, "", "application/vnd.github+json", nil, 0, true)
+	// 此时 Git 已退出。只读诊断不应再沿用大文件传输的等待时间。
+	g.syncStep(dir, "核对 GitHub 授权和限流")
+	probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := r.send(probe, "GET", r.api, "", "application/vnd.github+json", nil, 0, true)
 	if err != nil {
+		if err == context.DeadlineExceeded && ctx.Err() == nil {
+			if verb == "push" {
+				return temporary("未能确认 GitHub 推送结果，授权核对超时")
+			}
+			return temporary("读取 GitHub 失败，授权核对超时")
+		}
 		return err
 	}
 	res.Body.Close()
@@ -104,7 +115,7 @@ func (g *Gateway) syncProject(ctx context.Context, uid, name, dir string, r *git
 		}
 		out, e := g.gitRun(ctx, work, env, "", cmd...)
 		if e != nil && side == "hub" && !r.local {
-			return r.gitFailure(ctx, verb, out)
+			return g.gitFailure(ctx, dir, r, verb, out)
 		}
 		return e
 	}

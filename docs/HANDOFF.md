@@ -2,14 +2,16 @@
 
 **从这里开始**　在新电脑上克隆 [Wait-R/FnGit-Link](https://github.com/Wait-R/FnGit-Link) 的 `main`，核对源码基线，先跑本机回归。开发本项目不需要启动「Fn统一网关」、登录 NAS 或配置 GitHub 同步密钥。
 
-0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 0.4.4-2。飞牛最近一次正式实测版本为 0.4.4-1。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。
+0.4.2-1 的原始应用源码提交为 `27474efdc4b8b7570f6527f56ec9fe802a2685c284b67f0c06d5f823650091a8`。交接文档在后续提交中加入。克隆当前分支即可，保留后续提交。当前开发基线为 0.4.4-2。飞牛最近一次实测版本为 0.4.4-2。下方 0.4.2 系列的验收结果只适用于原版本。另见[新版说明](0.4.4-使用说明.md)和[验收记录](0.4.4-验收记录.md)。
 
 ### 0.4.4 变更
+
+- 实测出现长时间读取后自动重试和 HTTP 401 暂停。后续源码将 Git 退出后的只读授权核对独立显示，限制为 20 秒。保留 Git 命令原有限速判断和整轮时间上限。用 `TestSyncGitDiagnosis`、`TestSyncGitDiagnosisTimeout`、`TestSyncCredentialRecovery` 区分核对超时、用户取消和凭据拒绝。不要把 Git 输出和上游正文写入日志。
 
 - 0.4.4-2 的[构建指纹和回归范围](0.4.4-验收记录.md#044-2-交付核验)。服务端同步进度通过 `syncStatus` 从内存读取。仅记录固定阶段，配置文件保留原有结构。测试 `TestSyncCancelDuringRequest` 让 HTTP 请求阻塞，确认主动取消不会被误报成连接超时。`node internal/client/testdata/sync_status.mjs` 检查更新阶段文字、保留已展开记录及切换仓库后忽略旧响应。此用例也随 `TestPageScripts` 运行。
 - `sync_refs.go` 只解读 `git push --porcelain` 的状态。没有明确拒绝时先只读检查仓库，再走退避和全量引用核对，避免回执丢失后盲目推送。不可在日志中记录 Git 输出。用 `TestSyncGitPushOutcome` 和 `TestSyncLostResponse` 复查。
 
-- [真实 GitHub 双向同步](0.4.4-验收记录.md#真实-github-双向同步)采用两个独立私有库。飞牛 0.4.4-1 上传 LFS 时拒绝校验端点。见 `internal/gateway/sync_lfs.go`，新增的独立校验地址只接受当前仓库和对象，传文件前预检。用 `go test -race ./internal/gateway -run 'Test(SyncGitHubLFSVerify|SyncLFSVerifyScope|LFSCloudFixture)$' -count=2` 复查。新包安装后保留原映射，从飞牛恢复同步，再从 GitHub 全新克隆并下载先前失败的对象。避免用客户端向 GitHub 预先补传同一个对象，否则会跳过待测的上传步骤。
+- [真实 GitHub 双向同步](0.4.4-验收记录.md#真实-github-双向同步)采用两个独立私有库。飞牛 0.4.4-1 上传 LFS 时拒绝校验端点。见 `internal/gateway/sync_lfs.go`，新增的独立校验地址只接受当前仓库和对象，传文件前预检。用 `go test -race ./internal/gateway -run 'Test(SyncGitHubLFSVerify|SyncLFSVerifyScope|LFSCloudFixture)$' -count=2` 复查。0.4.4-2 已保留原映射并上传先前失败的对象，见[实机复验](0.4.4-验收记录.md#044-2-实机复验)。新一对 4 MiB 和 512 KiB 样本在各自来源端，等待所有者在飞牛更新授权。复验时不得直接向接收端补传同一对象。
 
 - 飞牛和助手均为 0.4.4-1 时已完成[双实例外网实测](0.4.4-验收记录.md#飞牛实机-044-1-双实例外网验收)。全站 160 KiB/s 时两路合计约 155 KiB/s，交互压力下 Git 中位数 156 ms。服务暂停、重发、监测和设备下线通过。全站已恢复测试前的 0。旧连接页与新版页面需分别记录，无法用独立新连接证明旧页面自动恢复。
 

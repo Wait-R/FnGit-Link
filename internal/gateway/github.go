@@ -56,6 +56,9 @@ func (r *gitHubRemote) send(ctx context.Context, method, target, content, accept
 	}
 	resp, e := r.client.Do(req)
 	if e != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, temporary("GitHub 连接失败或请求超时")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

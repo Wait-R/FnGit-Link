@@ -152,6 +152,83 @@ func TestSyncRateRecovery(t *testing.T) {
 	}
 }
 
+func TestSyncCredentialRecovery(t *testing.T) {
+	g := New(t.TempDir())
+	if g.gitBin == "" {
+		t.Skip("需要系统 Git")
+	}
+	root, hub := filepath.Join(g.root, "1000"), t.TempDir()
+	dir := filepath.Join(root, "Demo.git")
+	if _, err := createRepository(root, "1000", command{Name: "Demo", Readme: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.gitLocal(t.Context(), hub, "init", "--bare", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		if req.Method != "GET" {
+			t.Error("重复同步不应写入协作记录")
+		}
+		if !strings.HasSuffix(req.Header.Get("Authorization"), "fixture-new") {
+			http.Error(w, "private-response", http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, "[]")
+	}))
+	defer srv.Close()
+	g.syncRemote = func(slug, token string) *gitHubRemote {
+		r := newGitHub(slug, token)
+		r.gitURL, r.api, r.local = hub, srv.URL, true
+		return r
+	}
+	enable := func(token string, runs int) syncConfig {
+		t.Helper()
+		body := fmt.Sprintf(`{"Action":"enable","Name":"Demo","Repo":"test/demo","Token":%q,"Confirm":true,"SkipReleases":true}`, token)
+		req := httptest.NewRequest("POST", "https://localhost"+link.Base+"/v1/sync", strings.NewReader(body))
+		req.Header.Set("Origin", "https://localhost")
+		req.Header.Set("X-FnGit-Origin", "https://localhost")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Trim-Userid", "1000")
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), token) {
+			t.Fatalf("更新授权失败或返回了明文凭据，HTTP %d", w.Code)
+		}
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+			g.mu.Lock()
+			running := g.syncRuns[dir] != nil
+			g.mu.Unlock()
+			if c, err := loadSync(dir); !running && err == nil && len(c.History) == runs {
+				return c
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("未完成同步")
+		return syncConfig{}
+	}
+	before := enable("fixture-old", 1)
+	if !before.Paused || before.Enabled || before.RetryAt != 0 || before.History[0].Sent != 1 ||
+		len(before.Refs) != 1 || !strings.Contains(before.Detail, "401") {
+		t.Fatal("401 未暂停或丢失了已传输的引用")
+	}
+	g.runSync(t.Context(), "1000", "Demo", false)
+	if calls.Load() != 1 {
+		t.Fatal("后台重试了被拒绝的旧凭据")
+	}
+	after := enable("fixture-new", 2)
+	if after.Status != "ok" || !after.Enabled || after.Paused || !after.SkipReleases || after.Sealed == before.Sealed ||
+		after.Refs["heads/main"] != before.Refs["heads/main"] || after.History[0].Sent != 0 ||
+		after.History[0].Received != 0 || after.History[1].Detail != before.Detail {
+		t.Fatal("更新凭据后未沿用已有映射、范围和历史，或重复传输了引用")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, syncFile))
+	if err != nil || strings.Contains(string(raw), "fixture-") || strings.Contains(string(raw), "private-response") {
+		t.Fatal("同步记录不可读或包含明文凭据、响应正文")
+	}
+}
+
 func TestSyncLostResponse(t *testing.T) {
 	g := New(t.TempDir())
 	dir := t.TempDir()

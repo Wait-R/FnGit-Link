@@ -10,10 +10,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestSyncGitPushOutcome(t *testing.T) {
+	g := New(t.TempDir())
 	var calls, status atomic.Int32
 	status.Store(200)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -43,7 +45,7 @@ func TestSyncGitPushOutcome(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			calls.Store(0)
 			status.Store(tc.status)
-			err := r.gitFailure(t.Context(), "push", "To private-remote\n"+tc.line+"\nprivate-output")
+			err := g.gitFailure(t.Context(), g.root, r, "push", "To private-remote\n"+tc.line+"\nprivate-output")
 			c := syncConfig{Enabled: true}
 			c.finishSync(err, time.Now().Unix())
 			if !strings.Contains(c.Detail, tc.want) || strings.Contains(c.Detail, "private-") || (c.RetryAt != 0) != tc.retry || c.Paused != tc.pause || (calls.Load() > 0) != tc.probe || calls.Load() > 1 {
@@ -54,8 +56,58 @@ func TestSyncGitPushOutcome(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	calls.Store(0)
-	if r.gitFailure(ctx, "push", "") != context.Canceled || calls.Load() != 0 {
+	if g.gitFailure(ctx, g.root, r, "push", "") != context.Canceled || calls.Load() != 0 {
 		t.Fatal("取消后仍发起网络诊断")
+	}
+}
+
+func TestSyncGitDiagnosis(t *testing.T) {
+	g := New(t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g.syncRuns = map[string]*syncActivity{g.root: {cancel: cancel, step: "读取 GitHub 分支和标签"}}
+	r := newGitHub("example/demo", "fixture-only")
+	var calls int
+	r.client.Transport = lfsTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		deadline, ok := req.Context().Deadline()
+		if !ok || time.Until(deadline) > 20*time.Second || req.Method != "GET" || req.URL.String() != r.api {
+			t.Fatal("只读授权核对缺少独立的时间上限或请求目标有误")
+		}
+		if g.syncRuns[g.root].step != "核对 GitHub 授权和限流" {
+			t.Fatal("Git 已退出，仍显示正在传输分支")
+		}
+		g.cancelRun(g.root)
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	err := g.gitFailure(ctx, g.root, r, "fetch", "private-output")
+	if err != context.Canceled || calls != 1 {
+		t.Fatal("诊断期间取消被误判为网络失败或进行了额外请求")
+	}
+}
+
+func TestSyncGitDiagnosisTimeout(t *testing.T) {
+	for _, verb := range []string{"fetch", "push"} {
+		t.Run(verb, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := &Gateway{}
+				r := newGitHub("example/demo", "fixture-only")
+				r.client.Transport = lfsTransport(func(req *http.Request) (*http.Response, error) {
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				})
+				start := time.Now()
+				err := g.gitFailure(t.Context(), "demo", r, verb, "private-output")
+				c := syncConfig{Enabled: true}
+				c.finishSync(err, time.Now().Unix())
+				if time.Since(start) != 20*time.Second || c.Paused || c.RetryAt != c.Last+60 ||
+					!strings.Contains(c.Detail, "授权核对超时") || strings.Contains(c.Detail, "private-") ||
+					strings.Contains(c.Detail, "未能确认") != (verb == "push") {
+					t.Fatalf("只读核对超时后没有保留原操作语义和退避，%s", c.Detail)
+				}
+			})
+		})
 	}
 }
 
