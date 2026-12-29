@@ -152,14 +152,18 @@ func (c *Client) releaseTransfer(w http.ResponseWriter, r *http.Request, action,
 			}
 		}
 	}
-	res, e := peer.Transport.RoundTrip(req)
+	var transport http.RoundTripper = peer.Transport
+	if download {
+		transport = blobTransport{peer.Transport, &c.pace, digest}
+	}
+	res, e := transport.RoundTrip(req)
 	if e == nil && offset > 0 && res.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		// 进程可能在写完缓存后、删除它之前退出。只重试一次，保留原摘要和授权通道。
 		res.Body.Close()
 		offset = 0
 		full := req.Clone(ctx)
 		full.Header.Del("Range")
-		res, e = peer.Transport.RoundTrip(full)
+		res, e = transport.RoundTrip(full)
 	}
 	if e != nil {
 		fail(502, "读取中断，请重新连接飞牛")

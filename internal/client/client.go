@@ -166,7 +166,11 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Header.Set("X-FnGit-Loopback", c.addr)
 		r.Header.Del("Authorization")
-		link.Proxy(c.pace.Git(w, r, route), r, s.Transport, "link", path, "")
+		var transport http.RoundTripper = s.Transport
+		if digest, ok := strings.CutPrefix(route, "/info/lfs/objects/"); ok && r.Method == "GET" && releaseHash.MatchString(digest) {
+			transport = blobTransport{s.Transport, &c.pace, digest}
+		}
+		link.Proxy(c.pace.Git(w, r, route), r, transport, "link", path, "")
 	case path == "/api":
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+c.addr || r.Header.Get("X-FnGit-UI") != "1" {
 			http.Error(w, "local console only", 403)

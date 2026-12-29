@@ -6,6 +6,8 @@
 
 ### 0.4.4 变更
 
+- 0.4.4-1 在 `internal/client/blob.go` 为低速 LFS 和 Release 下载限制上游预读，保留原响应语义。实测飞牛运行版本为 0.4.3-1，连接后再限速的旧助手出现延迟和双路提前结束，修复版同条件完整通过。用 `go test -race ./internal/client -run 'Test(NarrowDownload|BlobWindow|LiveLimitDownloads|SiteRateAcrossPeers|BandwidthMix)'` 复测。
+
 - 真实外网已测飞牛 0.4.3 与 0.4.4 Windows 双实例、本机上限、服务监测和静默流。新 FPK 仅本机构建。用户确认并保留数据升级后，再验证全站共享上限、设备列表及跨物理网络场景。
 
 - `internal/gateway/forwards.go` 按已验证的 UID 统计在线连接。`internal/client/devices.go` 按账号保存别名与监测开关，列表刷新调度检测。`TestGatewayDevices` 和 `TestMonitorAccountChange` 覆盖隔离和失效。
