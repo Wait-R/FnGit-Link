@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import tarfile
 
@@ -30,6 +31,18 @@ def main():
     release = manifest((here / "package/manifest").read_text("utf-8"))
     package = dist / ("fngateway-" + release["version"] + "-x86.fpk")
     windows = dist / "FnGateway.exe"
+    meta_path = dist / ("fngateway-" + release["version"] + "-x86.build.json")
+    check(meta_path.is_file(), "缺少本次构建元数据 " + meta_path.name + "，请先运行 build-gateway.ps1")
+    meta = json.loads(meta_path.read_text("utf-8"))
+    check(meta.get("fnosVersion") == release["version"], "构建元数据中的飞牛版本与清单不一致")
+    builtin_version = meta.get("builtinClientVersion", "")
+    check(re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,4}){2}(-[0-9]{1,4})?", builtin_version) is not None,
+          "构建元数据中的内置客户端版本无效")
+    builtin_name = "FnGateway-%s-windows-x64.exe" % builtin_version
+    check(meta.get("builtinClientName") == builtin_name, "内置客户端名称与版本不一致")
+    check(meta.get("builtinClientSHA256", "").lower() == meta.get("builtinClientSHA256")
+          and re.fullmatch(r"[0-9a-f]{64}", meta.get("builtinClientSHA256", "")) is not None,
+          "内置客户端摘要格式无效")
     with tarfile.open(package) as outer:
         actual = manifest(read(outer, "manifest").decode())
         check(all(actual.get(k) == v for k, v in release.items()), "清单与模板不符")
@@ -74,8 +87,16 @@ def main():
         exe = read(app, "helpers/FnGateway.exe")
         offset = int.from_bytes(exe[60:64], "little")
         check(exe[:2] == b"MZ" and exe[offset:offset+6] == b"PE\x00\x00\x64\x86", "需要 Windows x64 程序")
-        check(exe == windows.read_bytes(), "安装包和本地的 Windows 客户端不一致")
+        check(len(exe) == meta.get("builtinClientSize"), "内置客户端字节数与构建元数据不一致")
+        check(hashlib.sha256(exe).hexdigest() == meta["builtinClientSHA256"], "内置客户端与指定的内置包不一致")
+    builtin_source = Path(meta.get("builtinClientSource", ""))
+    check(builtin_source.is_file(), "找不到指定的内置客户端文件 " + str(builtin_source))
+    check(hashlib.sha256(builtin_source.read_bytes()).hexdigest() == meta["builtinClientSHA256"],
+          "指定的内置客户端文件与构建元数据不一致")
+    check(windows.is_file() and hashlib.sha256(windows.read_bytes()).hexdigest() == meta["builtinClientSHA256"],
+          "dist/FnGateway.exe 不是本次内置客户端；单独构建的新版不会影响内置包校验")
     print("已核对应用清单、Rain 署名和介绍、账号向导、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
+    print("内置 Windows 客户端版本 " + builtin_version + "，与飞牛端版本 " + release["version"] + " 分别记录")
     for path in (package, windows):
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 

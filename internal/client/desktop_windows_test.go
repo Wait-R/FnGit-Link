@@ -87,7 +87,9 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	var page string
 	var bindPort int
 	if unified {
-		must(t, g.LoadHelpers(filepath.Dir(exe), "0.3.0-2"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "standalone", "windows-version.txt"))
+		must(t, err)
+		must(t, g.LoadHelpers(filepath.Dir(exe), strings.TrimSpace(string(raw))))
 		// 在与管理页不同的端口上回显任意二进制，供真实 Windows 进程做映射和重连测试。
 		echo, err := net.Listen("tcp4", "127.0.0.1:0")
 		must(t, err)

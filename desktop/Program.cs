@@ -22,13 +22,17 @@ using System.Security.Cryptography;
 [assembly: AssemblyProduct("Fn统一网关")]
 [assembly: AssemblyCompany("Rain")]
 [assembly: AssemblyDescription("通过 FN Connect 访问和分享本机 HTTP 与 TCP 服务")]
-[assembly: AssemblyFileVersion("0.3.0.2")]
-[assembly: AssemblyInformationalVersion(FnGit.Program.GatewayVersion)]
+[assembly: AssemblyFileVersion(FnGit.BuildInfo.FileVersion)]
+[assembly: AssemblyInformationalVersion(FnGit.BuildInfo.GatewayVersion)]
 #endif
 
 namespace FnGit {
  internal class Program {
-  internal const string GatewayVersion="0.3.0-2";
+#if UNIFIED
+  internal const string GatewayVersion=BuildInfo.GatewayVersion;
+#else
+  internal const string GatewayVersion="0.4.4-3";
+#endif
 #if UNIFIED
   internal static readonly bool Unified=true;
 #else
