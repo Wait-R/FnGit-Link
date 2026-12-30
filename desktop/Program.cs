@@ -22,13 +22,13 @@ using System.Security.Cryptography;
 [assembly: AssemblyProduct("Fn统一网关")]
 [assembly: AssemblyCompany("Rain")]
 [assembly: AssemblyDescription("通过 FN Connect 访问和分享本机 HTTP 与 TCP 服务")]
-[assembly: AssemblyFileVersion("0.3.0.1")]
+[assembly: AssemblyFileVersion("0.3.0.2")]
 [assembly: AssemblyInformationalVersion(FnGit.Program.GatewayVersion)]
 #endif
 
 namespace FnGit {
  internal class Program {
-  internal const string GatewayVersion="0.3.0-1";
+  internal const string GatewayVersion="0.3.0-2";
 #if UNIFIED
   internal static readonly bool Unified=true;
 #else
@@ -426,6 +426,7 @@ namespace FnGit {
       EnableFirstLaunch();
       if(testRun!=null)throw new Exception("autostart disabled");
       await TestFixture();
+      if(Program.Unified)await TestPortMenu();
       quitting=true;app.Shutdown(0);
      }catch(Exception err){Console.Error.WriteLine(err.ToString());quitting=true;app.Shutdown(2);}
     };

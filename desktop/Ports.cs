@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Diagnostics;
 using System.Linq;
@@ -34,6 +35,10 @@ namespace FnGit {
     error!=""?error:"将转发 127.0.0.1:"+host+(docker?"，采用左侧宿主机端口。":"。")+desc;
   }
   void WirePorts(){
+   main.LocationChanged+=(s,e)=>ClosePortMenu();
+   main.SizeChanged+=(s,e)=>ClosePortMenu();
+   main.StateChanged+=(s,e)=>ClosePortMenu();
+   portView.IsVisibleChanged+=(s,e)=>{if(!portView.IsVisible)ClosePortMenu();};
    B("MapNav").Click+=async(s,e)=>{Select("Map");if(state.Online)await Guard(RefreshLinks);};
    On("ReloadLinks",RefreshLinks);
    Box("PortSearch").TextChanged+=(s,e)=>RenderPorts(state);
@@ -134,6 +139,52 @@ namespace FnGit {
    if(blue){btn.Background=Color("#EBF2FF");btn.Foreground=Color("#1D55CA");btn.BorderBrush=Color("#DBE8FF");}
    return btn;
   }
+  ContextMenu portMenu;
+  string portStatusSnapshot;
+
+  void ClosePortMenu(){
+   if(portMenu!=null)portMenu.IsOpen=false;
+  }
+  void AddPortMenu(Panel ops,ContextMenu menu){
+   var more=PortAction("···",()=>{
+    ClosePortMenu();
+    portMenu=menu;
+    menu.IsOpen=true;
+   });
+   more.ToolTip="更多操作";
+   menu.PlacementTarget=more;
+   menu.Placement=PlacementMode.Custom;
+   menu.CustomPopupPlacementCallback=(popup,target,offset)=>{
+    double x=target.Width-popup.Width;
+    return new[]{
+     new CustomPopupPlacement(new Point(x,target.Height+3),PopupPrimaryAxis.Horizontal),
+     new CustomPopupPlacement(new Point(x,-popup.Height-3),PopupPrimaryAxis.Horizontal)
+    };
+   };
+   // WPF 菜单使用独立窗口。列表滚动或布局移动后不要把它留在旧位置。
+   Point anchor=new Point();
+   EventHandler moved=(s,e)=>{
+    if(!more.IsVisible||!more.IsLoaded||more.TranslatePoint(new Point(),main)!=anchor)menu.IsOpen=false;
+   };
+   menu.Opened+=(s,e)=>{
+    anchor=more.TranslatePoint(new Point(),main);
+    more.LayoutUpdated+=moved;
+   };
+   menu.Closed+=(s,e)=>{
+    more.LayoutUpdated-=moved;
+    if(portMenu!=menu)return;
+    portMenu=null;
+    // 让当前菜单命令先执行，再应用打开期间收到的最新状态。
+    main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,
+     new Action(()=>{if(!quitting)RenderPorts(state);}));
+   };
+   ops.Children.Add(more);
+  }
+  static object PortRowKey(Forward v){
+   // 只保留影响显示和命令的字段。详情窗口直接从 state 读取最新流量与检查时间。
+   return new{v.ID,v.Name,v.Target,v.URL,v.WebURL,v.NAS,v.TCP,v.Bound,v.MappedPort,v.SharedBy,
+    v.Enabled,v.Local,v.Online,v.Device,Info=v.Info==null?null:new{v.Info.Pinned,v.Info.Limit,v.Info.Expires,Statistics=v.Info.Usage!=null}};
+  }
   void Option(ContextMenu menu,string text,Action run){
    var entry=new MenuItem{Header=text,Padding=new Thickness(8,5,8,5)};
    entry.Click+=(s,e)=>run();menu.Items.Add(entry);
@@ -175,9 +226,15 @@ namespace FnGit {
    Label("ForwardWarning").Text=s.Warning??"";
    Visible("ForwardWarning",!String.IsNullOrEmpty(s.Warning));
    Label("AccountLabel").Text=!s.Online?"登录飞牛后可转发端口":(s.Devices??new GatewayDevice[0]).Length+" 台电脑已连接    ·    收件号 #"+s.AccountID;
-   var key=portTab+"|"+query+"|"+s.Rules+s.Generation+json.Serialize(all)+json.Serialize(outgoing)+json.Serialize(s.Inactive)+s.Online;
-   if(key==forwardSnapshot)return;
+   var inactive=s.Inactive??new Forward[0];
+   var key=json.Serialize(new{portTab,query,s.AccountID,s.Rules,s.Generation,s.Online,s.Ready,
+    All=all.Select(PortRowKey),Inactive=inactive.Select(PortRowKey),outgoing});
+   var status=json.Serialize(all.Concat(inactive).Select(v=>new{Badge=Reach(v),Active=v.Local&&v.TCP?v.Active:0}));
+   // 状态变化可以等菜单收起。账号、权限或规则变化时必须先关闭菜单再移除锚点。
+   if(key==forwardSnapshot&&(status==portStatusSnapshot||portMenu!=null&&portMenu.IsOpen))return;
+   ClosePortMenu();
    forwardSnapshot=key;
+   portStatusSnapshot=status;
    rows.Children.Clear();
    int i=0;
    var labels=new[]{"我的连接  "+mine.Length,"分享给我  "+received.Length,"我分享的  "+outgoing.Length,"本机映射  "+mapped.Length};
@@ -242,10 +299,7 @@ namespace FnGit {
       await Guard(async()=>Render(await Api(new{action="forward-delete",ID=item.ID})));
      });
     }
-    if(menu.Items.Count>0){
-     var more=PortAction("···",()=>menu.IsOpen=true);menu.PlacementTarget=more;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-     more.ToolTip="更多操作";ops.Children.Add(more);
-    }
+    if(menu.Items.Count>0)AddPortMenu(ops,menu);
     Entry(rows,item.TCP?"\uE968":item.NAS?"\uE950":"\uE774",(Pinned(item)?"★  ":"")+item.Name,text,ops,item.Online,Reach(item));
    }
    if(rows.Children.Count==0){

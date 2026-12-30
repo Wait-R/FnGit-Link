@@ -479,6 +479,49 @@ namespace FnGit {
     }
    });
   }
+  // 在独立自检窗口实际打开 WPF 菜单，流量变化时检查按钮和弹窗的屏幕坐标。
+  async Task TestPortMenu(){
+   var first=new Forward{ID="menu1",Name="菜单测试",Online=true,Local=true,Enabled=true,TCP=true,
+    Info=new RuleInfo{Usage=new Usage(),Reach="checking"}};
+   var list=new Forward[8];list[0]=first;
+   for(int i=1;i<list.Length;i++)list[i]=new Forward{ID="other"+i,Local=true,Name="测试连接 "+i};
+   state=new Reply{Online=true,Ready=true,Rules=true,Forwards=list,Generation=1};
+   portTab="Mine";Box("PortSearch").Clear();Select("Map");RenderPorts(state);
+   main.ShowInTaskbar=false;main.ShowActivated=false;main.Opacity=0;main.Show();main.UpdateLayout();
+   var rows=Find<StackPanel>("ForwardRows");
+   Func<Button> button=()=>{
+    var card=(DockPanel)((Border)rows.Children[0]).Child;
+    var ops=(StackPanel)card.Children[0];
+    return (Button)ops.Children[ops.Children.Count-1];
+   };
+   Action open=()=>{
+    button().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(portMenu==null||!portMenu.IsOpen||portMenu.PlacementTarget!=button())throw new Exception("更多操作未定位到当前按钮");
+    portMenu.Opacity=0;
+   };
+   await Task.Delay(100);
+   var target=button();
+   open();await Task.Delay(200);
+   var menu=portMenu;
+   var position=menu.PointToScreen(new Point());
+   for(int i=0;i<3;i++){
+    first.Info.Usage.Sent+=4096;first.Info.Checked++;first.Requests++;
+    if(i>0){first.Info.Reach="tcp";first.Active++;}
+    RenderPorts(state);main.UpdateLayout();await Task.Delay(40);
+    if(!menu.IsOpen||target!=button()||!target.IsVisible||menu.PointToScreen(new Point())!=position)
+     throw new Exception("流量或状态刷新后更多操作偏离按钮");
+   }
+   menu.IsOpen=false;await Task.Delay(220);
+   if(portMenu!=null||target==button())throw new Exception("菜单关闭后未补绘最新状态");
+   open();
+   var scroll=(DependencyObject)rows;
+   while(scroll!=null&&!(scroll is ScrollViewer))scroll=System.Windows.Media.VisualTreeHelper.GetParent(scroll);
+   ((ScrollViewer)scroll).ScrollToVerticalOffset(35);main.UpdateLayout();await Task.Delay(220);
+   if(portMenu!=null)throw new Exception("滚动后仍显示旧菜单");
+   open();state.Generation++;RenderPorts(state);
+   if(portMenu!=null&&portMenu.IsOpen)throw new Exception("会话变化后旧菜单仍可操作");
+   main.Hide();
+  }
   async Task TestFixture(){
    int fixture;
    if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;

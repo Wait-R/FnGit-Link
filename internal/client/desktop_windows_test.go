@@ -87,7 +87,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	var page string
 	var bindPort int
 	if unified {
-		must(t, g.LoadHelpers(filepath.Dir(exe), "0.3.0-1"))
+		must(t, g.LoadHelpers(filepath.Dir(exe), "0.3.0-2"))
 		// 在与管理页不同的端口上回显任意二进制，供真实 Windows 进程做映射和重连测试。
 		echo, err := net.Listen("tcp4", "127.0.0.1:0")
 		must(t, err)
@@ -202,7 +202,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 		if !complete.Load() {
 			t.Fatal("配置页未完成测试")
 		}
-		t.Log("独立网关 WebView2 登录恢复、端口校验、搜索、置顶、托盘菜单、服务检查、改名、流量、限时授权、TCP 推荐与映射、网页代理及备用通道恢复通过")
+		t.Log("独立网关 WebView2 登录恢复、端口校验、搜索、置顶、更多操作定位与刷新、托盘菜单、服务检查、改名、流量、限时授权、TCP 推荐与映射、网页代理及备用通道恢复通过")
 		return
 	}
 	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测、断线重连与链接恢复自检通过")
