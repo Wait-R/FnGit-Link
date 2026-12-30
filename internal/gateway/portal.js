@@ -70,6 +70,12 @@ if(match){
   const form=el('form',null,'link'),input=el('input'),error=el('div','','rate-error')
   input.id='recipient';input.placeholder='飞牛登录名或 #UID';input.maxLength=100;input.required=true
   input.setAttribute('aria-label','接收账号')
+  const ttl=el('select'),hours=el('input'),duration=el('label','有效期')
+  ttl.id='ttl'
+  for(const [label,value] of [['长期有效',0],['1 小时',3600],['1 天',86400],['7 天',604800],['自定义小时数',-1]])ttl.add(new Option(label,value))
+  hours.type='number';hours.min=1;hours.max=8760;hours.value=24;hours.hidden=true;hours.setAttribute('aria-label','有效小时数')
+  ttl.onchange=()=>{hours.hidden=ttl.value!=='-1'}
+  duration.append(ttl,hours)
   const submit=el('button','确认分享','primary')
   form.append(input,submit)
   form.onsubmit=async e=>{
@@ -77,7 +83,9 @@ if(match){
    if(!input.value.trim())return
    submit.disabled=true
    try{
-    await api('share',{Action:'share',ID:p.ID,Recipient:input.value.trim()})
+    const seconds=ttl.value==='-1'?Number(hours.value)*3600:Number(ttl.value)
+    if(ttl.value==='-1'&&(!hours.checkValidity()||seconds<3600))throw Error('请填写 1 至 8760 之间的整小时数')
+    await api('share',{Action:'share',ID:p.ID,Recipient:input.value.trim(),TTL:seconds})
     if(form.isConnected)$('modal').close()
     await refresh()
     toast('已分享，可在「我分享的」中撤销')
@@ -85,7 +93,7 @@ if(match){
    finally{submit.disabled=false}
   }
   dialog('分享「'+p.Name+'」',el('p','接收人可以使用整个端口，不能修改、删除或再次分享这条规则。服务内部的操作权限由服务本身决定。'),
-   el('strong','接收账号'),form,el('p','请对方先打开一次网关。在右上角点击账号可以查看收件号。'),error)
+   duration,el('strong','接收账号'),form,el('p','请对方先打开一次网关。在右上角点击账号可以查看收件号。'),error)
   input.focus()
  }
  function revoke(v){
@@ -140,8 +148,88 @@ if(match){
   const preset=button('2 Mbps 建议值',()=>{input.value='160';input.focus()})
   preset.id='presetRate'
   form.append(input,el('span','KiB/s'),preset,button('不限速',()=>{input.value='0'}),save)
-  dialog('网关共享限速',el('p','此应用所有账号的普通 HTTP 大响应共用上限。每次响应的前 32 KiB 和事件流优先传输。'),
+  dialog('网关共享限速',el('p','所有账号的普通 HTTP 大响应、TCP 与 WebSocket 上行共用上限。每次响应的前 32 KiB 和事件流优先传输。'),
    el('p','例如，上行带宽为 2 Mbps 时可先试 160 KiB/s。填 0 表示不限速。不会改变其他飞牛应用的设置。'),form,error)
+ }
+ const expires=v=>v?'至 '+new Date(v*1000).toLocaleString('zh-CN',{hour12:false}):'长期有效'
+ function amount(n){
+  let u=0
+  while(n>=1024&&u<4){n/=1024;u++}
+  return Number(n.toFixed(1))+' '+['B','KiB','MiB','GiB','TiB'][u]
+ }
+ function health(p){
+  if(p.Enabled===false||p.Info?.Reach==='paused')return ['已暂停','']
+  if(p.Info?.Reach==='offline')return ['电脑离线或已暂停','']
+  const v=p.Info?.Reach
+  if(v==='tcp')return ['端口可达','ok']
+  if(v?.startsWith('HTTP '))return [v,Number(v.slice(5))>=500?'warn':'ok']
+  if(v==='down')return ['未响应','warn']
+  return [v==='checking'?'检查中':v==='unknown'?'状态未知':'已发布','']
+ }
+ function metrics(p){
+  const stats=el('div',null,'stats'),u=p.Info?.Usage
+  if(u){
+   for(const [label,val] of [['发出 / 秒',amount(u.SendSpeed)],['收到 / 秒',amount(u.ReceiveSpeed)],['当前连接',u.Active],['今日发出',amount(u.Sent)],['今日收到',amount(u.Received)],['今日访问',u.Requests]]){
+    const cell=el('div',label);cell.append(el('strong',val));stats.append(cell)
+   }
+   stats.append(el('small',u.Last?'最近访问  '+new Date(u.Last*1000).toLocaleString():'尚无访问记录'))
+  }
+  const stamp=p.Info?.Checked
+  stats.append(el('small',health(p)[0]+(stamp&&p.Enabled!==false?'  ·  检查于 '+new Date(stamp*1000).toLocaleTimeString():'')))
+  return stats
+ }
+ function details(p,mine){
+  const form=el('form',null,'rule-edit'),error=el('div','','rate-error'),info=p.Info||{}
+  const name=el('input'),rate=el('input'),pin=el('input'),submit=el('button','保存设置','primary')
+  if(mine){
+   const title=el('label','连接名称'),cap=el('label','独立限速（KiB/s）')
+   name.value=p.Name;name.id='ruleName';name.required=true;name.maxLength=48
+   rate.id='ruleRate';rate.type='number';rate.min=0;rate.max=1048576;rate.value=info.Limit||0;rate.required=true
+   title.append(name);cap.append(rate)
+   form.append(title,cap,el('small','填 0 取消独立限速，最小 16。所有访问者共用额度，收发方向单独计算。'))
+  }else form.append(el('small','由 '+p.SharedBy+' 分享，'+expires(info.Expires)+'。仅可调整自己的置顶偏好。'))
+  const prefer=el('label','在我的列表中置顶','prefer')
+  pin.type='checkbox';pin.id='pinRule';pin.checked=!!info.Pinned;prefer.prepend(pin)
+  form.append(prefer,submit)
+  form.onsubmit=async e=>{
+   e.preventDefault()
+   const data={Action:'settings',ID:p.ID}
+   if(pin.checked!==!!info.Pinned)data.Pin=pin.checked
+   if(mine){
+    if(!name.value.trim()){error.textContent='请填写连接名称';return}
+    if(name.value.trim()!==p.Name)data.Name=name.value.trim()
+    if(+rate.value!==0&&+rate.value<16){error.textContent='请填写 0 或不小于 16 的整数';return}
+    if(+rate.value!==(info.Limit||0))data.Limit=+rate.value
+   }
+   if(Object.keys(data).length===2){$('modal').close();return}
+   submit.disabled=true
+   try{await api('share',data);if(form.isConnected)$('modal').close();await refresh();toast('连接设置已更新')}
+   catch(e){error.textContent=e.message}
+   finally{submit.disabled=false}
+  }
+  const stats=metrics(p)
+  dialog(p.Name,stats,form,error)
+  if(mine&&p.NAS){
+   const count=state.Outgoing.filter(v=>v.Source===p.ID).length
+   const remove=button('移除连接',()=>{
+    dialog('移除「'+p.Name+'」',el('p','原地址和 '+count+' 条分享将失效，正在使用的连接会断开。本机服务将继续运行。'),
+     button('确认移除',()=>{$('modal').close();change({Action:'remove',ID:p.ID},'已移除转发')},'danger'))
+   },'danger')
+   $('body').append(remove)
+  }
+  let reading=false
+  const poll=setInterval(async()=>{
+   if(!$('modal').open||!stats.isConnected){clearInterval(poll);return}
+   if(reading||document.hidden)return
+   reading=true
+   try{
+    const data=await api('ports?inspect=1')
+    const current=[...data.Ports,...data.Computers,...data.Received,...(data.Inactive||[])].find(v=>v.ID===p.ID)
+    if(!current||data.UID!==state.UID){clearInterval(poll);submit.disabled=true;error.textContent='连接已变化，请关闭后刷新';return}
+    stats.replaceChildren(...metrics(current).childNodes)
+   }catch{stats.textContent='暂时无法刷新统计'}
+   finally{reading=false}
+  },4000)
  }
  function row(p){
   const sent=tab==='sent',mine=tab==='mine',nas=!!p.NAS
@@ -149,14 +237,17 @@ if(match){
   glyph.append(icon(sent?'send':nas?'server':'pc'))
   const summary=el('div',null,'summary'),line=el('div',p.Name,'name')
   let info
-  if(sent)info='接收人  '+p.Recipient+'  ·  #'+p.User+'   ·   仅使用'
+  if(sent)info='接收人  '+p.Recipient+'  ·  #'+p.User+'   ·   仅使用   ·   '+expires(p.Expires)
   else{
-   const enabled=p.Enabled!==false
-   line.append(el('span',!mine?'仅使用':enabled?'已发布':'已暂停','pill'+(enabled?' ok':'')))
+   const [status,tone]=health(p)
+   if(p.Info?.Pinned)line.prepend(el('span','★','pinned'))
+   line.append(el('span',status,'pill '+tone))
    const source=nas?'飞牛':'电脑'
    const from=mine?(nas?'127.0.0.1:'+p.Port:p.Device||'在线设备'):'来自 '+p.SharedBy
    info=(p.TCP?'TCP':'HTTP')+'  ·  '+source+'  ·  '+from
+   if(!mine)info+='  ·  仅使用  ·  '+expires(p.Info?.Expires)
    if(mine){
+    if(p.Info?.Limit)info+='  ·  '+p.Info.Limit+' KiB/s'
     const shared=state.Outgoing.filter(x=>x.Source===p.ID).length
     if(shared)info+='  ·  已分享给 '+shared+' 人'
    }
@@ -165,25 +256,22 @@ if(match){
   const ops=el('div',null,'actions')
   if(sent)ops.append(button('撤销分享',()=>revoke(p),'danger'))
   else{
-   ops.append(button(p.TCP?'如何访问':'查看地址',()=>links(p),'links'))
+   if(!['offline','paused'].includes(p.Info?.Reach)||mine)ops.append(button(p.TCP?'如何访问':'查看地址',()=>links(p),'links'))
    if(mine){
     const send=button('分享',()=>share(p));send.prepend(icon('send'));ops.append(send)
     if(nas){
      ops.append(button(p.Enabled?'暂停':'恢复',()=>change({Action:'toggle',ID:p.ID,Enabled:!p.Enabled},p.Enabled?'已暂停，保留原连接':'已恢复原连接')))
-     const more=button('···',()=>dialog('管理「'+p.Name+'」',
-      el('p','飞牛本机端口 '+p.Port+'  ·  '+p.Requests+' 次连接  ·  '+p.Active+' 个处理中'),
-      el('p','移除会使原地址和所有分享失效，不会停止本机服务。'),
-      button('确认移除',()=>{$('modal').close();change({Action:'remove',ID:p.ID},'已移除转发')},'danger')),'more')
-     more.title='管理或移除';more.setAttribute('aria-label',more.title);ops.append(more)
     }
    }
+   const more=button('···',()=>details(p,mine),'more')
+   more.title='连接详情与设置';more.setAttribute('aria-label',more.title);ops.append(more)
   }
   card.append(glyph,summary,ops)
   return card
  }
  function render(){
   if(!state)return
-  const lists={mine:[...state.Ports.map(p=>({...p,NAS:true})),...state.Computers],received:state.Received,sent:state.Outgoing}
+  const lists={mine:[...state.Ports.map(p=>({...p,NAS:true})),...state.Computers],received:[...state.Received,...(state.Inactive||[])],sent:state.Outgoing}
   $('publish').hidden=tab!=='mine'
   $('bandwidth').hidden=!state.Admin
   $('bandwidth').title='共享限速 · '+(state.Rate?state.Rate+' KiB/s':'未开启')
@@ -196,8 +284,12 @@ if(match){
    btn.setAttribute('aria-pressed',String(k===tab))
    btn.querySelector('span').textContent=String(lists[k].length)
   }
-  $('list').replaceChildren(...lists[tab].map(row))
-  $('empty').hidden=lists[tab].length>0
+  const q=$('search').value.trim().toLowerCase()
+  const items=lists[tab].filter(v=>[v.Name,v.Device,v.Port,v.Recipient,v.SharedBy,v.TCP?'TCP':'HTTP'].join(' ').toLowerCase().includes(q))
+  items.sort((a,b)=>Number(!!b.Info?.Pinned)-Number(!!a.Info?.Pinned))
+  $('list').replaceChildren(...items.map(row))
+  $('empty').hidden=items.length>0
+  if(q){$('emptyTitle').textContent='没有匹配的连接';$('emptyText').textContent='换个关键词，或清空搜索。';return}
   $('emptyTitle').textContent={mine:'还没有连接',sent:'还没有分享记录',received:'暂时没有可用的分享'}[tab]
   $('emptyText').textContent={mine:'填写飞牛本机端口，或在 Windows 客户端添加电脑端口。',sent:'在「我的连接」里点分享，即可授权给指定的飞牛账号。',received:'对方需要先分享并保持服务在线。点击右上角账号查看收件号。'}[tab]
  }
@@ -216,7 +308,7 @@ if(match){
  async function refresh(manual=false){
   if(busy)return
   const id=++seq
-  try{const data=await api('ports');if(id!==seq)return;apply(data);note('');if(manual)toast('服务列表已刷新')}
+  try{const data=await api('ports?inspect=1');if(id!==seq)return;apply(data);note('');if(manual)toast('服务列表已刷新')}
   catch(e){if(id!==seq)return;$('connection').textContent='连接中断';$('connection').className='';note(e.message)}
  }
  async function change(body,message){
@@ -227,17 +319,22 @@ if(match){
    apply(data);note('');if(body.Action!=='add')toast(message)
    if(body.Action==='add'){$('form').reset();tab='mine';preview();render();links(data.Ports.find(p=>p.Port===body.Port))}
   }catch(e){note(e.message)}
-  finally{busy=false;$('create').disabled=false}
+  finally{busy=false;preview()}
  }
  function preview(){
   const raw=$('port').value.trim().replaceAll('：',':')
-  const m=raw.match(/^([0-9]{1,5})(?:\s*:\s*([0-9]{1,5}))?$/)
-  const valid=m&&m.slice(1).every(n=>n===undefined||(+n>0&&+n<=65535))
-  const tcp=$('type').value==='tcp'
-  $('hint').className=raw&&valid?'hint active':'hint'
-  $('hint').textContent=!raw?'Docker 端口填左边的数字，例如 8080:80 填 8080，也可直接粘贴。':
-   valid?'将转发 127.0.0.1:'+Number(m[1])+(m[2]?'，采用左侧宿主机端口。':'。')+(tcp?'访问电脑需要映射本机端口。':'访问电脑可以直接打开网页。'):'请填写有效的端口或 Docker 映射。'
-  return valid?Number(m[1]):0
+  const m=raw.match(/^([0-9]{1,5})(?:\s*:\s*([0-9]{1,5}))?$/)||raw.match(/^(?:http:\/\/)?(?:127\.0\.0\.1|localhost):([0-9]{1,5})(?:\/v1)?\/?$/i)
+  const port=Number(m?.[1]),tcp=$('type').value==='tcp'
+  let error=''
+  if(!m)error='请填写端口、Docker 映射或本机地址。'
+  else if(!port||port>65535)error=(m[2]?'左侧宿主机':'本机')+'端口应在 1 至 65535 之间。'
+  else if(m[2]&&(!+m[2]||+m[2]>65535))error='右侧容器端口应在 1 至 65535 之间。'
+  else if([5666,5667,19560].includes(port))error='请避开飞牛管理和网关端口。'
+  $('hint').className='hint'+(!raw?'':error?' danger':' active')
+  $('hint').textContent=!raw?'Docker 映射 8080:80 使用左侧端口 8080，也可直接粘贴。':error||
+   '将转发 127.0.0.1:'+port+(m[2]?'，采用左侧宿主机端口。':'。')+(tcp?'访问电脑需要映射本机端口。':'访问电脑可以直接打开网页。')
+  $('create').disabled=busy||!!error
+  return error?0:port
  }
  $('type').onchange=$('port').oninput=preview
  preview()
@@ -247,9 +344,10 @@ if(match){
   if(!port){$('port').focus();return}
   change({Action:'add',Port:port,Name:$('name').value.trim(),TCP:$('type').value==='tcp'},'已添加转发')
  }
+ $('search').oninput=render
  for(const b of $('tabs').children)b.onclick=()=>{tab=b.dataset.tab;render()}
  $('reload').onclick=()=>refresh(true)
- setInterval(()=>{if(!document.hidden&&!$('modal').open)refresh()},15000)
+ setInterval(()=>{if(!document.hidden&&!$('modal').open)refresh()},8000)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
  refresh()
 }

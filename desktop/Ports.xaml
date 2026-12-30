@@ -41,10 +41,16 @@
    <Button x:Name="Mapped" Style="{StaticResource segment}"/>
   </WrapPanel>
  </DockPanel>
+ <Grid Margin="0,0,0,12">
+  <TextBox x:Name="PortSearch" AutomationProperties.Name="搜索连接" Height="33" FontSize="13" Padding="11,4,34,4" MaxLength="64"/>
+  <TextBlock x:Name="SearchHint" IsHitTestVisible="False" Foreground="#718297" Margin="12,0" VerticalAlignment="Center" FontSize="13" Text="搜索名称、端口或设备"/>
+  <Button x:Name="ClearSearch" HorizontalAlignment="Right" VerticalAlignment="Center" Background="Transparent" BorderThickness="0" Height="28" MinHeight="24" Width="32" Padding="0" Margin="0,0,4,0" ToolTip="清空搜索">×</Button>
+ </Grid>
  <TextBlock x:Name="ForwardWarning" TextWrapping="Wrap" Foreground="#9C5211" Margin="0,0,0,8"/>
  <StackPanel x:Name="ForwardRows"/>
  <DockPanel Margin="3,3,3,4">
   <Button x:Name="AccountInfo" Content="账号与设备" FontSize="12" MinHeight="27" Padding="9,3" DockPanel.Dock="Right"/>
+  <Button x:Name="CopyAccount" Content="复制收件号" FontSize="12" MinHeight="27" Padding="9,3" DockPanel.Dock="Right" Margin="0,0,6,0"/>
   <TextBlock x:Name="AccountLabel" Foreground="#536983" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
  </DockPanel>
 </StackPanel>

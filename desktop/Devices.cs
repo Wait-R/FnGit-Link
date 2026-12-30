@@ -535,6 +535,17 @@ namespace FnGit {
     }
     if(!IsEntry("https://fnos.net/test-device")||IsEntry("https://fnos.net.attacker.invalid/test-device")||IsEntry("https://fnos.net/test?x"))throw new Exception("Entry validation failed");
     if(!state.Ready)throw new Exception("forwarding unavailable");
+    if(Program.Unified){
+     foreach(string input in new[]{"08080 ： 80","http://localhost:8080/v1","127.0.0.1:8080","8080"}){
+      Box("Target").Text=input;
+      if(!B("AddForward").IsEnabled||!Label("MapHint").Text.Contains("127.0.0.1:8080"))throw new Exception("有效端口预览异常 "+input);
+     }
+     foreach(string input in new[]{"0:80","65536:80","8080:0","8080:65536","localhost:0",port.ToString(),""}){
+      Box("Target").Text=input;
+      RenderPorts(state);
+      if(B("AddForward").IsEnabled||Label("MapHint").Text.Contains("将转发"))throw new Exception("错误端口未拦截 "+input);
+     }
+    }
     int testPort;
     bool testProbe=int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_MODEL"),out testPort)&&testPort>=1024&&testPort<=65535&&testPort!=port;
     Render(await Api(new{action="forward-add",target="http://127.0.0.1："+(testProbe?testPort:1234)+"/v1",name=Program.Unified?"项目看板":"LM Studio"}));
@@ -550,14 +561,34 @@ namespace FnGit {
      if(state.Devices[0].Transport!="ws")throw new Exception("没有使用首选通道");
      await TestWebsite(state.Forwards[0]);
      await TestWebsite(website);
+     var hint=await Api(new{action="suggest-port",ID=tcp.ID,Generation=state.Generation});
+     if(hint.Suggested<1||hint.Suggested==port)throw new Exception("无效推荐端口");
      await TestTCP(true);
     }
     if(testProbe){
      Render(await Api(new{action="device-name",Name="工作站",Generation=state.Generation}));
      if(state.Devices.Length!=1||state.Devices[0].Name!="工作站"||state.Devices[0].Services!=1)throw new Exception("设备列表异常");
      if(Program.Unified){
-      Render(await Api(new{action="share",ID=state.Forwards[0].ID,Target="#1002",Generation=state.Generation}));
-      if(state.Outgoing.Length!=1)throw new Exception("桌面分享失败");
+      var original=state.Forwards[0];
+      Render(await Api(new{action="settings",ID=original.ID,Rate=96,Name="团队看板",Pin=true,Generation=state.Generation}));
+      for(int i=0;i<12;i++){
+       await RefreshLinks();
+       if(Reach(state.Forwards[0])=="HTTP 204")break;
+       await Task.Delay(180);
+      }
+      var saved=state.Forwards[0];
+      if(!Pinned(saved)||saved.Info.Limit!=96||saved.ID!=original.ID||saved.Name!="团队看板"||saved.WebURL!=original.WebURL||Reach(saved)!="HTTP 204"||saved.Info.Usage.Sent<1||saved.Info.Usage.Received<1)
+       throw new Exception("置顶、改名、网页计量或服务状态异常");
+      if(!B("CopyAccount").IsEnabled)throw new Exception("缺少复制入口");
+      Box("PortSearch").Text="团队";
+      if(Find<StackPanel>("ForwardRows").Children.Count!=1)throw new Exception("搜索未筛选");
+      Box("PortSearch").Clear();
+      using(var menu=new Forms.MenuItem("常用连接")){
+       FillFavorites(menu);
+       if(menu.MenuItems.Count!=1||!menu.MenuItems[0].Text.Contains("团队看板"))throw new Exception("托盘快捷菜单异常");
+      }
+      Render(await Api(new{action="share",ID=state.Forwards[0].ID,Target="#1002",Generation=state.Generation,TTL=3600}));
+      if(state.Outgoing.Length!=1||state.Outgoing[0].Expires==0)throw new Exception("桌面限时分享失败");
       Render(await Api(new{action="revoke",ID=state.Outgoing[0].ID,Generation=state.Generation}));
       if(state.Outgoing.Length!=0)throw new Exception("桌面撤销失败");
      }else{
@@ -598,6 +629,8 @@ namespace FnGit {
      if(state.Devices[0].Transport!="http")throw new Exception("未切换到 HTTP 备用通道");
      await TestWebsite(Array.Find(state.Forwards,f=>f.NAS&&!f.TCP));
      await TestTCP(false);
+     await RefreshLinks();
+     if(!Pinned(state.Forwards[0])||state.Forwards[0].Name!="团队看板"||state.Forwards[0].Info.Limit!=96)throw new Exception("未恢复规则设置");
     }
     Console.WriteLine("Forward list and pause verified.");
     Console.WriteLine(Program.Unified?"独立版 WebView2 配对和网页访问通过。":"Embedded WebView2 paired, catalog and real Git clone verified.");

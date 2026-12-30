@@ -1,8 +1,17 @@
-# Fn统一网关 · 0.2.0-3 开发交接
+# Fn统一网关 · 0.3.0 开发交接
 
 仅在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 继续开发。独立应用基于 `557b2ec` 的 0.1.0，旧版 FnGit Link 留在 [main](https://github.com/Wait-R/FnGit-Link/tree/main)。不执行旧仓库的迁移、同步或安装命令。[使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md)
 
-## 0.2.0-3 应用中心资料
+## 0.3.0 连接管理
+
+本次飞牛和 Windows 均更新到 0.3.0。功能入口与计数口径见[连接管理](Fn统一网关-连接管理.md)。继续使用独立包 `fngateway`、现有应用数据目录与账号绑定。0.2.0 系列的旧规则和长期分享可继续加载。未配置证书的本机包需要用户独立核对指纹后确认安装。不要直接回退到会忽略分享截止时间的旧飞牛版本，降级前先撤销限时分享。
+
+- `internal/gateway/rules.go` 和 `sharing.go` 在已认证的规则所有者名下保存显示名称和限速，在查看者名下保存置顶。沿用原授权文件的原子替换。提供服务的电脑需在线才能编辑。保留原始 ID，授权按服务端时间到期，受邀者只能设置个人置顶。失效授权不进入目录，暂时不可用的授权在单独的 Inactive 列表中返回，禁止用它启动映射。
+- `internal/link/usage.go`、`tcp.go`、`website.go` 仅在独立网关中转点附加统计和双向独立限速。聚合键为账号和原始规则 ID，分享别名不产生第二份额度。全局 HTTP 优先级保留，升级连接和 TCP 上行也受全站限速约束。流量快照由 `internal/gateway/usage.go` 在独立进程中定期保存，重启只恢复当日汇总。勿在持有网关锁时等待网络或限速。
+- `internal/client/forwards.go`、`bindings.go` 处理能力协商、名称缓存和空闲端口建议。飞牛端只接收服务标识，无法让提供端检查任意地址。Windows 端使用 `desktop/RuleDetails.cs`、`Ports.cs` 和 `Ports.xaml`，飞牛界面位于 `internal/gateway/portal.*`。两端均采用列表加详情模式。
+- 在临时目录下用 `go test -race ./internal/... -run '^TestUnified' -count=1` 检查账号隔离、计量、限速、检查队列、过期中断和恢复。按下方命令重建 Windows 客户端再运行桌面测试，确保配套 EXE 和飞牛网页来自同一源码。桌面自检使用模拟账号，不操作真实剪贴板或系统自启动设置。实机与外网事项见[本版验收记录](Fn统一网关-验收记录.md)。
+
+## 0.2.0-3 应用中心资料（历史）
 
 旧版应用中心将开发者显示为 FnGit，介绍没有说明访问端的使用方式。独立包 `standalone/package/manifest` 现将开发者和发布者都设为 Rain。介绍使用简单 HTML 分段，说明网页与 API、TCP、分享权限和首次使用步骤。查看新资料需要升级飞牛端。应用标识仍为 `fngateway`，桌面入口、账号绑定、转发协议与数据目录不变。
 

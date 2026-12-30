@@ -22,13 +22,13 @@ using System.Security.Cryptography;
 [assembly: AssemblyProduct("Fn统一网关")]
 [assembly: AssemblyCompany("Rain")]
 [assembly: AssemblyDescription("通过 FN Connect 访问和分享本机 HTTP 与 TCP 服务")]
-[assembly: AssemblyFileVersion("0.2.0.3")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
 [assembly: AssemblyInformationalVersion(FnGit.Program.GatewayVersion)]
 #endif
 
 namespace FnGit {
  internal class Program {
-  internal const string GatewayVersion="0.2.0-3";
+  internal const string GatewayVersion="0.3.0";
 #if UNIFIED
   internal static readonly bool Unified=true;
 #else
@@ -86,9 +86,10 @@ namespace FnGit {
   public int Limit;
   public bool Auto;
   public string Origin,Redirect,Mode,Key,uid,backend;
-  public bool Online,Ready;
+  public bool Online,Ready,Rules;
+  public int Suggested;
   public string Warning;
-  public Forward[] Forwards;
+  public Forward[] Forwards,Inactive;
   public GatewayDevice[] Devices;
   public string DeviceName,Username,AccountID;
   public Permission[] Outgoing;
@@ -208,6 +209,7 @@ namespace FnGit {
    if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
    Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+(Program.Unified?"  ·  只影响本机当前网关。":"  ·  本端口生效。全站限速请在飞牛端设置。");
    state=s;
+   if(changed&&Program.Unified)Box("PortSearch").Clear();
    if(s.Online)needsLogin=null;
    bool expired=needsLogin!=null;
    if(Program.Unified)B("OpenSession").Content=expired&&login!=null?"打开登录页":"查看连接";
@@ -314,7 +316,7 @@ namespace FnGit {
     Label("DesktopVersion").Text="独立版   /   "+Program.GatewayVersion;
     Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
     Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
-    Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和事件流优先。";
+    Label("RateTip").Text="本机 HTTP 下载共用限速，小响应与事件流优先。在连接详情中可单独限制每条规则。";
 
     On("ManagePorts",async()=>{if(state.Online)manager=await Web(manager,state.Origin+Program.BasePath+"/","飞牛端口转发",false);});
    }else WireTasks();
@@ -434,6 +436,7 @@ namespace FnGit {
    if(!Program.Unified)tray.ContextMenu.MenuItems.Add("Git 仓库",async(s,e)=>{Show();Select("Git");if(state.Online)await Guard(Catalog);});
    if(!Program.Unified)tray.ContextMenu.MenuItems.Add("下载任务",async(s,e)=>{Show();Select("Tasks");await Guard(ReadTasks);});
    tray.ContextMenu.MenuItems.Add(Program.Unified?"端口转发":"HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
+   if(Program.Unified)WireFavoriteMenu();
    tray.ContextMenu.MenuItems.Add("退出助手",(s,e)=>Quit());
    if(File.Exists(profileFile)){
     var last=File.ReadAllLines(profileFile);

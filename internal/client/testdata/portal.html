@@ -37,12 +37,30 @@ async function run(){
  find('#guide').click()
  await wait(()=>find('#body a[download]') && /[0-9a-f]{64}/.test(find('#body').innerText),'客户端下载')
  find('#close').click()
+ find('#port').value='8080:0'
+ find('#port').dispatchEvent(new Event('input'))
+ if(!find('#create').disabled||!find('#hint').textContent.includes('右侧'))throw Error('无效映射未拦截')
  const first=await publish()
+ find('.more').click()
+ if(!find('.stats'))throw Error('缺少统计')
+ find('#ruleName').value='项目资料'
+ find('#ruleRate').value='128'
+ find('#pinRule').click()
+ press('保存设置')
+ await wait(()=>!find('#modal').open&&find('.pinned')&&find('.row').textContent.includes('128 KiB/s'),'改名限速置顶')
+ const filter=value=>{find('#search').value=value;find('#search').dispatchEvent(new Event('input'))}
+ filter('无此结果')
+ if(find('.row'))throw Error('搜索异常')
+ filter('项目资料')
+ if(!find('.row'))throw Error('改名未生效')
+ filter('')
  press('分享')
  find('#recipient').value='同事'
+ find('#ttl').value='3600'
  press('确认分享')
  await wait(()=>!find('#modal').open && find('[data-tab=sent] span').textContent==='1','分享给其他账号')
  find('[data-tab=sent]').click()
+ if(!find('.row').textContent.includes('至 '))throw Error('未显示有效期')
  press('撤销分享')
  press('确认撤销')
  await wait(()=>!find('.row'),'撤销失败')
@@ -50,11 +68,12 @@ async function run(){
  press('暂停')
  await wait(()=>find('.pill')?.textContent==='已暂停','暂停端口')
  press('恢复')
- await wait(()=>find('.pill')?.textContent==='已发布','恢复端口')
+ await wait(()=>find('.pill')&&find('.pill').textContent!=='已暂停','恢复端口')
  press('查看地址')
  if(doc.querySelectorAll('#body input')[1].value!==first)throw Error('地址变化')
  find('#close').click()
  find('.more').click()
+ press('移除连接')
  press('确认移除')
  await wait(()=>!find('.row'),'移除端口')
  if(await publish()===first)throw Error('复用了已撤销的标识')
@@ -63,10 +82,16 @@ async function run(){
  find('[data-tab=mine]').click()
  find('#type').value='tcp'
  find('#port').value='__TCP__'
+ find('#port').dispatchEvent(new Event('input'))
  find('#name').value='开发数据库'
  find('#create').click()
  await wait(()=>find('#modal').open&&doc.querySelectorAll('.row').length===2,'添加 TCP')
  find('#close').click()
+ find('#reload').click()
+ await wait(()=>find('.pill')?.textContent==='检查中'||find('.pill')?.textContent==='HTTP 204','发起检查')
+ await new Promise(r=>setTimeout(r,230))
+ find('#reload').click()
+ await wait(()=>Array.from(doc.querySelectorAll('.pill')).some(b=>b.textContent==='端口可达')&&find('.pill').textContent==='HTTP 204','显示实际状态')
  await wait(()=>find('#toast').hidden,'提示自动关闭')
  if(doc.body.innerText.includes('检测模型')||doc.body.innerText.includes('OpenAI'))throw Error('遗留入口')
 }

@@ -10,7 +10,18 @@ namespace FnGit {
   public int Services;
   public bool Local;
  }
+ public class Usage {
+  public long Sent,Received,SendSpeed,ReceiveSpeed,Active,Requests,Last;
+ }
+ public class RuleInfo {
+  public bool Pinned;
+  public string Reach;
+  public int Limit;
+  public long Expires,Checked;
+  public Usage Usage;
+ }
  public class Forward {
+  public RuleInfo Info;
   public string ID, Name, Target, URL, WebURL;
   public bool NAS,TCP,Bound;
   public int MappedPort;
@@ -146,7 +157,7 @@ namespace FnGit {
    return System.Text.RegularExpressions.Regex.IsMatch(item.ID??"",@"\A[A-Z2-7]{26}\z")&&
     item.WebURL=="http://"+item.ID.ToLowerInvariant()+".localhost:"+port+"/";
   }
-  async Task RefreshLinks(){Render(await Api(new{action="forward-list"}));}
+  async Task RefreshLinks(){Render(await Api(new{action="forward-list",Inspect=Program.Unified}));}
   void WireForwards(){
    B("MapNav").Click+=async(s,e)=>{Select("Map");if(state.Online)await Guard(RefreshLinks);};
    Find<ComboBox>("ServiceFilter").SelectionChanged+=(s,e)=>RenderForwards(state);

@@ -32,7 +32,7 @@
   <h1>转发飞牛端口</h1>
   <form id="form">
    <label>类型<select id="type"><option value="web">网页 · HTTP</option><option value="tcp">TCP</option></select></label>
-   <label>本机端口<input id="port" inputmode="numeric" placeholder="如 8080 或 8080:80" maxlength="18" required autocomplete="off"></label>
+   <label>本机端口<input id="port" placeholder="如 8080 或 8080:80" maxlength="40" required autocomplete="off"></label>
    <label>连接名称 <small>选填</small><input id="name" maxlength="48" placeholder="例如 个人网站" autocomplete="off"></label>
    <button class="primary" id="create"><svg><use href="#add"/></svg>添加转发</button>
   </form>
@@ -46,6 +46,7 @@
     <button aria-pressed="false" data-tab="received">分享给我 <span>0</span></button>
     <button aria-pressed="false" data-tab="sent">我分享的 <span>0</span></button>
    </div><div class="spacer"></div>
+   <input id="search" type="search" placeholder="搜索名称、端口或设备" aria-label="搜索连接" autocomplete="off">
    <button id="reload" title="刷新列表" aria-label="刷新列表"><svg><use href="#refresh"/></svg></button>
   </div>
   <div id="list"></div>
