@@ -49,6 +49,7 @@ type Status struct {
 	Port       int
 	Key        string
 	Requests   int64
+	Update     *UpdateStatus `json:",omitempty"`
 }
 type Client struct {
 	unified     bool
@@ -80,6 +81,8 @@ type Client struct {
 	live        context.Context
 	stopLive    context.CancelFunc
 	count       atomic.Int64
+	active      atomic.Int64
+	update      atomic.Pointer[updateManager]
 }
 
 func New(addr string) *Client { return &Client{addr: addr} }
@@ -90,7 +93,14 @@ func (c *Client) status() Status {
 	if c.mode == "publish" {
 		st.Key = c.key
 	}
+	st.Update = c.updateSnapshot()
 	return st
+}
+
+// enterActive 在代理/连接期间递增全局活动连接计数，返回的函数用于 defer 递减。
+func (c *Client) enterActive() func() {
+	c.active.Add(1)
+	return func() { c.active.Add(-1) }
 }
 func originOf(raw string) (string, error) { return originAt(raw, link.Base) }
 func originAt(raw, base string) (string, error) {
@@ -201,6 +211,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			TTL                                 int64
 			Pin                                 *bool
 			Port                                int
+			Settings                            *UpdateSettings
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
@@ -208,9 +219,14 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose":
+			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
+				return
+			}
+			if strings.HasPrefix(in.Action, "update-") {
+				// 更新检查/下载只异步执行，不占用 actions 锁，避免阻塞转发、配对与连接。
+				c.updateAPI(w, r, in.Action, in.Settings)
 				return
 			}
 		}
@@ -452,6 +468,7 @@ func (c *Client) Close() {
 	c.actions.Lock()
 	c.disconnect()
 	c.actions.Unlock()
+	c.closeUpdates()
 	c.workers.Wait()
 }
 func (c *Client) stop() {

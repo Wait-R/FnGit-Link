@@ -61,6 +61,9 @@ func main() {
 		config = private
 	}
 	c.SetStorage(filepath.Join(config, dir, "forwards", strconv.Itoa(*port)))
+	if *unified {
+		c.SetUpdateStorage(filepath.Join(config, "updates"))
+	}
 	key := ""
 	if *desktop || (runtime.GOOS == "linux" && !*noOpen) {
 		key = rand.Text()

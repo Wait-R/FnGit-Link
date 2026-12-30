@@ -522,7 +522,39 @@ namespace FnGit {
    if(portMenu!=null&&portMenu.IsOpen)throw new Exception("会话变化后旧菜单仍可操作");
    main.Hide();
   }
+  // 仅本机自检：使用合成更新状态核对横幅、设置和状态文本，不访问网络。
+  async Task TestUpdates(){
+   foreach(string name in new[]{"UpdateBanner","UpdateText","UpdateDetail","UpdateNow","UpdateCard","UpdateStatusText","UpdateCheck","UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive","UpdRollbackOnFailure"}){
+    if(Find<FrameworkElement>(name)==null)throw new Exception("缺少更新控件 "+name);
+   }
+   if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Collapsed)throw new Exception("更新横幅默认未隐藏");
+   if(Find<Border>("UpdateCard").Visibility==Visibility.Collapsed)throw new Exception("更新设置卡片未显示");
+   var fake=new Reply{Update=new UpdateState{Enabled=true,CurrentVersion="0.3.1",HasUpdate=true,Ready=false,Downloading=false,Phase="available",LatestVersion="0.3.2",LatestMinFnOS="0.4.4",Notes="修复若干问题\n改进下载",Size=10485760,Downloaded=0,SHA256=new string('A',64),ActiveConnections=0,Settings=new UpdateSettings{AutoCheck=true,AutoDownload=true,AutoInstall=false,StableOnly=true,DelayOnActive=true,RollbackOnFailure=true}}};
+   RenderUpdate(fake);
+   if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Visible)throw new Exception("发现新版本时未显示更新横幅");
+   if(!Label("UpdateText").Text.Contains("新版本"))throw new Exception("更新横幅标题异常");
+   if(!Label("UpdateDetail").Text.Contains("0.3.1")||!Label("UpdateDetail").Text.Contains("0.3.2"))throw new Exception("更新横幅版本提示异常");
+   if((B("UpdateNow").Content as string)!="立即更新"||!B("UpdateNow").IsEnabled)throw new Exception("立即更新按钮状态异常");
+   if(Find<CheckBox>("UpdAutoCheck").IsChecked!=true||Find<CheckBox>("UpdAutoInstall").IsChecked!=false)throw new Exception("更新设置复选框未渲染");
+   if(!Label("UpdateStatusText").Text.Contains("0.3.2")||!Label("UpdateStatusText").Text.Contains("修复若干问题"))throw new Exception("更新状态文本缺少版本或说明");
+   fake.Update.Ready=true;fake.Update.Phase="ready";
+   RenderUpdate(fake);
+   if(!B("UpdateNow").IsEnabled)throw new Exception("Ready 状态下立即更新按钮不可用");
+   fake.Update.Ready=false;fake.Update.Downloading=true;fake.Update.Phase="downloading";fake.Update.Downloaded=5242880;
+   RenderUpdate(fake);
+   if(B("UpdateNow").IsEnabled||(B("UpdateNow").Content as string)!="正在下载 50%")throw new Exception("下载进度未显示或按钮未禁用");
+   fake.Update.Downloading=false;fake.Update.Ready=true;fake.Update.Phase="ready";fake.Update.Downloaded=10485760;
+   fake.Update.InstallResult=new UpdateInstallResult{version="0.3.2",ok=false,rolledBack=true,message="新版本未能在限定时间内正常启动，已恢复原版本。",time=1700000000};
+   RenderUpdate(fake);
+   if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Visible||!Label("UpdateText").Text.Contains("回退"))throw new Exception("回退提示未显示");
+   if(!Label("UpdateStatusText").Text.Contains("已恢复原版本"))throw new Exception("更新结果未显示");
+   fake.Update.HasUpdate=false;fake.Update.Ready=false;fake.Update.InstallResult=new UpdateInstallResult{version="0.3.1",ok=true,rolledBack=false,message="",time=1700000001};
+   RenderUpdate(fake);
+   if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Collapsed)throw new Exception("无更新时横幅未隐藏");
+   Render(await Api(new{action="status"}));
+  }
   async Task TestFixture(){
+   if(Program.Unified)await TestUpdates();
    int fixture;
    if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;
    string url="http://127.0.0.1:"+fixture;

@@ -51,7 +51,12 @@ func (c *Client) startPort(s *link.Socket, id string, b *binding) {
 			select {
 			case slots <- struct{}{}:
 				c.workers.Add(1)
-				go func() { defer c.workers.Done(); defer func() { <-slots }(); link.OpenTCP(b.ctx, s, id, tcp) }()
+				go func() {
+					defer c.workers.Done()
+					defer func() { <-slots }()
+					defer c.enterActive()()
+					link.OpenTCP(b.ctx, s, id, tcp)
+				}()
 			default:
 				tcp.Close()
 			}

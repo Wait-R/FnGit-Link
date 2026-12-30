@@ -57,6 +57,7 @@ func (c *Client) website(w http.ResponseWriter, r *http.Request) {
 	req := r.Clone(r.Context())
 	req.URL.Path = prefix + r.URL.Path
 	req.URL.RawPath = prefix + r.URL.EscapedPath()
+	defer c.enterActive()()
 	link.RelayWebsite(c.pace.Forward(w, req), req, s.Transport, id)
 }
 

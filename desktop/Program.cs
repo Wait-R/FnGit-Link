@@ -55,6 +55,8 @@ namespace FnGit {
    try{File.Move(temp,file);}finally{if(File.Exists(temp))File.Delete(temp);}
   }
   [STAThread] public static int Main(string[] args) {
+   int updateIndex=Array.IndexOf(args,"-update-apply");
+   if(updateIndex>=0)return UpdateApplier.Run(updateIndex+1<args.Length?args[updateIndex+1]:null);
    bool check=Array.IndexOf(args,"-selftest")>=0;
    try {
     int port=Unified?19560:19540;int ix=Array.IndexOf(args,"-port");
@@ -100,6 +102,7 @@ namespace FnGit {
   public int Port,Rate;
   public long Requests,Generation;
   public Repo[] repositories;
+  public UpdateState Update;
  }
  internal partial class Desktop {
   Window main,session,login,manager;
@@ -247,6 +250,7 @@ namespace FnGit {
      Label("SessionTip").Text=login!=null?"尚未登录或登录已失效。请打开登录页，登录后将自动连接。":"飞牛登录已失效。请点击「重新连接」并在飞牛页面登录。";
     }else Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
    }
+   if(Program.Unified)RenderUpdate(s);
   }
   async Task Guard(Func<Task> task){
    if(quitting)return;
@@ -323,7 +327,8 @@ namespace FnGit {
     Label("RateTip").Text="本机 HTTP 下载共用限速，小响应与事件流优先。在连接详情中可单独限制每条规则。";
 
     On("ManagePorts",async()=>{if(state.Online)manager=await Web(manager,state.Origin+Program.BasePath+"/","飞牛端口转发",false);});
-   }else WireTasks();
+    WireUpdates();
+   }else{WireTasks();HideUpdates();}
    B("ConnectionNav").Click+=(s,e)=>Select("Connection");
    B("SettingsNav").Click+=(s,e)=>{Select("Settings");StartupOptions(false);};
    Box("AppPath").Text=Assembly.GetExecutingAssembly().Location;
@@ -397,6 +402,7 @@ namespace FnGit {
    }
    app.MainWindow=main;
    Wire();Select("Connection");Render(new Reply());
+   SignalUpdateReady();
    Label("Listen").Text="127.0.0.1  ·  "+port;
    var previous=Path.Combine(Program.Home,"device.txt");
    if(File.Exists(previous))Box("Address").Text=File.ReadAllText(previous);
