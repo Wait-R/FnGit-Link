@@ -21,8 +21,8 @@ if(match){
  function button(label,action,cls){const b=el('button',label,cls);b.type='button';b.onclick=action;return b}
  function note(message){$('notice').hidden=!message;$('notice').textContent=message}
  function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3000)}
- async function api(path,body){
-  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000)
+ async function api(path,body,timeoutMs){
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),timeoutMs||12000)
   try{
    const res=await fetch(base+'/v1/'+path,{method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,headers:body?{'Content-Type':'application/json','X-FnGit-Origin':origin}:{},credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal})
    const json=await res.json().catch(()=>null)
@@ -110,19 +110,186 @@ if(match){
   },'danger')
   dialog('撤销分享',el('p','撤销「'+v.Name+'」对 '+v.Recipient+' 的授权？此账号通过该分享建立的连接会立即断开。'),confirm,error)
  }
- async function guide(){
-  const files=el('div','正在读取安装包信息…','download')
-  dialog('连接 Windows',el('p','1. 在要访问或提供服务的电脑上运行 Windows 版 Fn统一网关。'),files,
-   el('p','2. 输入 FN Connect 入口并登录同一账号，或复制下方已经连接的应用地址。外网请使用 HTTPS。'),
-   copyField('当前应用地址',origin+base+'/'),
-   el('p','3. 打开「端口转发」，使用已收到的连接，或发布这台电脑上的端口。提供服务的电脑需在线，飞牛本机服务无需保持此页面打开。'))
-  try{
-   const info=await api('helpers'),pkg=info.Packages.find(v=>v.Platform==='windows-x64')
-   if(!pkg||!/^FnGateway-[.0-9-]+-windows-x64\.exe$/.test(pkg.Name))throw Error('未找到 Windows 版客户端')
-   const a=el('a','下载 Windows x64 · '+info.Version,'primary')
-   a.href=base+'/v1/helpers/'+encodeURIComponent(pkg.Name);a.download=pkg.Name
-   files.replaceChildren(a,el('p','SHA-256  '+pkg.SHA256))
-  }catch(e){files.textContent=e.message}
+ function guide(){
+  const content=el('div','正在读取客户端更新信息…','client-download')
+  dialog('Windows 客户端',content)
+  let st=null,refs=null,timer=null,pollBusy=false,lastHistory=''
+  function stop(){if(timer){clearInterval(timer);timer=null}}
+  function fail(message){if(refs){refs.err.hidden=false;refs.err.textContent=message}else content.textContent=message}
+  function amount2(n){return amount(Number(n)||0)}
+  function ago(unix){
+   if(!unix)return '尚未检查'
+   const s=Math.max(0,Math.floor(Date.now()/1000-unix))
+   return s<45?'刚刚':s<3600?Math.floor(s/60)+' 分钟前':s<86400?Math.floor(s/3600)+' 小时前':new Date(unix*1000).toLocaleString('zh-CN',{hour12:false})
+  }
+  function link(label,href,cls){
+   const a=el('a',label,cls);a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a
+  }
+  function kv(name,value,mono){
+   const row=el('div',null,'dl-kv')
+   row.append(el('span',name),mono?el('code',value):el('span',value))
+   return row
+  }
+  function build(){
+   refs={}
+   content.className='client-download';content.replaceChildren()
+   const card=el('section',null,'dl-card')
+   const top=el('div',null,'dl-top')
+   const info=el('div',null,'dl-info')
+   info.append(el('strong','Fn统一网关'),el('small','Windows 10 / 11 · 64 位'))
+   refs.badge=el('span','最新稳定版','dl-badge')
+   top.append(info,refs.badge)
+   refs.version=el('strong','V—','dl-version')
+   refs.meta=el('span','','dl-meta')
+   const ver=el('div',null,'dl-ver');ver.append(refs.version,refs.meta)
+   const acts=el('div',null,'dl-actions')
+   refs.gh=link('GitHub 直连下载 ↗','','primary');refs.gh.hidden=true
+   refs.nas=link('飞牛备用下载','','');refs.nas.hidden=true
+   acts.append(refs.gh,refs.nas)
+   card.append(top,ver,acts,el('p','外网优先使用 GitHub 直连，不占用 NAS 上行带宽；无法访问 GitHub 时，可改用飞牛备用下载。','dl-hint'))
+   content.append(card)
+   refs.pending=el('section',null,'dl-notice');refs.pending.hidden=true
+   refs.pendingTitle=el('strong',null,'dl-notice-title')
+   refs.pendingText=el('p','','dl-notice-text')
+   refs.pendingBtns=el('div',null,'dl-actions')
+   refs.pending.append(refs.pendingTitle,refs.pendingText,refs.pendingBtns)
+   content.append(refs.pending)
+   refs.blocked=el('p','','dl-warn');refs.blocked.hidden=true;content.append(refs.blocked)
+   refs.err=el('p','','dl-error');refs.err.hidden=true;content.append(refs.err)
+   refs.notes=el('section',null,'dl-notes')
+   refs.notes.append(el('h2','本次更新'))
+   refs.notesList=el('ul',null,'dl-list');refs.notes.append(refs.notesList)
+   content.append(refs.notes)
+   refs.histNode=document.createElement('details');refs.histNode.className='dl-details'
+   refs.histNode.append(el('summary','历史版本'))
+   refs.histBody=el('div',null,'dl-history');refs.histNode.append(refs.histBody)
+   content.append(refs.histNode)
+   const sig=document.createElement('details');sig.className='dl-details';sig.append(el('summary','文件校验信息'))
+   refs.sigBody=el('div',null,'dl-hash');sig.append(refs.sigBody);content.append(sig)
+   refs.last=el('span','','dl-last')
+   refs.check=button('↻ 检查更新',()=>doCheck())
+   const foot=el('div',null,'dl-foot');foot.append(refs.last,refs.check)
+   content.append(foot)
+   refs.admin=document.createElement('details');refs.admin.className='dl-details';refs.admin.hidden=true
+   refs.admin.append(el('summary','订阅设置（仅安装账号）'))
+   const setBody=el('div',null,'dl-settings')
+   const opt=(label,key)=>{
+    const l=el('label',null,'dl-opt'),c=document.createElement('input');c.type='checkbox'
+    c.onchange=async()=>{
+     c.disabled=true
+     try{st=await api('desktop/settings',{[key]:c.checked});lastHistory='';paint();toast('更新设置已保存')}
+     catch(e){fail(e.message);await load()}
+     finally{c.disabled=false}
+    }
+    l.append(c,el('span',label))
+    if(key==='AutoCheck')refs.autoCheck=c;else refs.autoDownload=c
+    return l
+   }
+   setBody.append(opt('自动检查更新（约每 30 分钟）','AutoCheck'),opt('发现兼容新版后自动缓存到飞牛','AutoDownload'))
+   refs.admin.append(setBody);content.append(refs.admin)
+   $('modal').addEventListener('close',()=>stop(),{once:true})
+   timer=setInterval(async()=>{
+    if(!$('modal').open){stop();return}
+    if(pollBusy||document.hidden||!st)return
+    pollBusy=true
+    try{const d=await api('desktop',null,20000);st=d;paint()}catch(e){}finally{pollBusy=false}
+   },4000)
+  }
+  function paint(){
+   if(!st||!refs)return
+   const rec=st.Recommended||{},hasRec=!!rec.Version
+   refs.version.textContent='V'+(rec.Version||'—')
+   refs.meta.textContent=hasRec?(amount2(rec.Size)+'  ·  '+(rec.Source==='cache'?'飞牛已缓存并校验':'内置于飞牛安装包')):''
+   if(st.UpdateAvailable&&st.LatestCompatible){refs.badge.textContent='当前可用版本';refs.badge.className='dl-badge new'}
+   else if(st.LatestVersion&&st.LatestCompatible===false){refs.badge.textContent='兼容版本';refs.badge.className='dl-badge'}
+   else if(rec.Source==='builtin'&&!st.UpdateAvailable){refs.badge.textContent='内置基础版';refs.badge.className='dl-badge'}
+   else if(!st.UpdateAvailable){refs.badge.textContent='最新稳定版';refs.badge.className='dl-badge'}
+   else{refs.badge.textContent='当前可用版本';refs.badge.className='dl-badge'}
+   const gh=rec.GitHubURL||''
+   refs.gh.hidden=!gh;if(gh)refs.gh.href=gh
+   refs.nas.hidden=!rec.Name
+   if(rec.Name){refs.nas.href=base+'/v1/helpers/'+encodeURIComponent(rec.Name);refs.nas.download=rec.Name}
+   refs.nas.className=gh?'':'primary'
+   if(gh)refs.gh.className='primary'
+   const pending=st.UpdateAvailable&&st.PendingVersion?st.PendingVersion:''
+   if(pending){
+    refs.pending.hidden=false
+    const busyDown=st.Downloading&&st.DownloadVersion===pending
+    refs.pendingTitle.textContent=busyDown?('正在缓存新版本 V'+pending+'…'):('发现新版本 V'+pending+(st.AutoDownload?'，等待自动缓存':'，尚未缓存到飞牛'))
+    let text=''
+    if(busyDown)text='已下载 '+amount2(st.Downloaded)+' / '+amount2(st.DownloadSize||st.LatestSize)
+    else if(st.Checking)text='正在检查更新…'
+    else if(st.AutoDownload)text='缓存并校验完成后，本页面会自动切换到新版本。'
+    else text='已关闭自动缓存。可先使用 GitHub 直连下载；安装管理账号可缓存到飞牛后提供本地备用。'
+    refs.pendingText.textContent=text
+    refs.pendingBtns.replaceChildren()
+    if(st.LatestGitHubURL)refs.pendingBtns.append(link('GitHub 直连下载 V'+st.LatestVersion+' ↗',st.LatestGitHubURL,''))
+    if(st.Admin&&!st.AutoDownload&&!busyDown){
+     const b=button('缓存到飞牛',async()=>{
+      b.disabled=true
+      try{st=await api('desktop/download',{Version:pending},20000);lastHistory='';paint();await load()}
+      catch(e){fail(e.message)}
+      finally{b.disabled=false}
+     },st.Checking?'':'primary')
+     refs.pendingBtns.append(b)
+    }
+   }else refs.pending.hidden=true
+   let warn=''
+   if(st.LatestVersion&&st.LatestCompatible===false)warn='最新版 V'+st.LatestVersion+(st.Requirement?'：'+st.Requirement:'')+'。已提供兼容版本 V'+(rec.Version||'—')+'。'
+   else if(!hasRec)warn=st.Requirement||'暂时没有可用的 Windows 客户端安装包。'
+   refs.blocked.hidden=!warn;refs.blocked.textContent=warn
+   refs.err.hidden=!st.LastError;refs.err.textContent=st.LastError?'更新检查：'+st.LastError:''
+   const noteText=(pending&&st.LatestNotes)?st.LatestNotes:(rec.Notes||'')
+   const lines=noteText.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+   refs.notes.hidden=!lines.length
+   if(lines.length)refs.notesList.replaceChildren(...lines.map(t=>el('li',t)))
+   const hs=JSON.stringify((st.History||[]).map(v=>[v.Version,v.Source,v.Size,v.Name,v.GitHubURL,v.Builtin,v.Compatible]))
+   if(hs!==lastHistory){lastHistory=hs;rebuildHistory()}
+   refs.sigBody.replaceChildren()
+   if(hasRec){
+    refs.sigBody.append(kv('推荐版本','V'+rec.Version+' · '+(rec.Source==='cache'?'飞牛缓存':'内置基础包')),kv('文件名',rec.Name||'—'),kv('大小',amount2(rec.Size)),kv('SHA-256',rec.SHA256||'—',true),kv('签名校验',st.SignatureNote||'—'))
+   }
+   refs.last.textContent=st.Checking?'正在检查更新…':(st.LastCheck?'上次检查 '+ago(st.LastCheck):'尚未检查')
+   refs.check.hidden=!st.Admin;refs.check.disabled=!!st.Checking
+   refs.admin.hidden=!st.Admin
+   if(st.Admin){refs.autoCheck.checked=!!st.AutoCheck;refs.autoDownload.checked=!!st.AutoDownload}
+  }
+  function rebuildHistory(){
+   if(!refs)return
+   refs.histBody.replaceChildren()
+   const list=st.History||[]
+   if(!list.length){refs.histBody.append(el('p','暂无历史版本'));return}
+   for(const v of list){
+    const row=el('div',null,'dl-history-row')
+    const name=el('div',null,'dl-history-name')
+    name.append(el('strong','V'+v.Version),el('span',v.Builtin?'内置基础包':'飞牛缓存版','dl-tag'),el('small',amount2(v.Size)))
+    const links=el('div',null,'dl-history-links')
+    if(v.Compatible!==false&&v.Name){const a=link('飞牛下载',base+'/v1/helpers/'+encodeURIComponent(v.Name),'');a.download=v.Name;a.target='';links.append(a)}
+    if(v.GitHubURL)links.append(link('GitHub ↗',v.GitHubURL,''))
+    row.append(name,links);refs.histBody.append(row)
+   }
+   refs.histBody.append(el('small','保留最近两个已验证的飞牛缓存版本与内置基础包。仅展示与当前飞牛端兼容的版本。'))
+  }
+  async function load(){
+   try{
+    const d=await api('desktop',null,20000)
+    st=d;refs.err.hidden=true
+    if(!st.Recommended||!st.Recommended.Version){
+     if(st.LatestVersion&&st.LatestGitHubURL){
+      st.UpdateAvailable=true;st.PendingVersion=st.LatestVersion
+     }
+    }
+    paint()
+   }catch(e){fail(e.message||'无法读取客户端更新信息')}
+  }
+  async function doCheck(){
+   if(!refs||refs.check.disabled)return
+   refs.check.disabled=true;refs.last.textContent='正在检查更新…'
+   try{st=await api('desktop/check',{},25000);lastHistory='';paint();await load();toast('已检查更新')}
+   catch(e){fail(e.message||'检查更新失败')}
+   finally{if(refs)refs.check.disabled=false}
+  }
+  build();load()
  }
  $('help').onclick=$('guide').onclick=guide
  $('bandwidth').onclick=()=>{

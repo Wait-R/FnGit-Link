@@ -32,26 +32,29 @@ var uidPattern = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
-	access     *permissions
-	meters     map[string]*ruleMeter
-	checks     chan struct{}
-	ports      map[string][]*localPort // 仅独立网关启用，按飞牛账号隔离
-	pace       link.Pacer
-	location   *Location
-	syncSlots  chan struct{}
-	syncRuns   map[string]*syncActivity
-	syncRemote func(string, string) *gitHubRemote
-	syncKeyMu  sync.Mutex
-	helpers    downloads
-	root       string
-	gitBin     string
-	mu         sync.Mutex
-	rooms      map[string]*link.Socket
-	devices    map[*link.Socket]peerDevice
-	forwards   map[string]registration
-	locks      lockTable
-	stats      statsCache
-	sessions   map[string]*channel
+	access        *permissions
+	meters        map[string]*ruleMeter
+	checks        chan struct{}
+	ports         map[string][]*localPort // 仅独立网关启用，按飞牛账号隔离
+	pace          link.Pacer
+	location      *Location
+	syncSlots     chan struct{}
+	syncRuns      map[string]*syncActivity
+	syncRemote    func(string, string) *gitHubRemote
+	syncKeyMu     sync.Mutex
+	helpers       downloads
+	helpersMu     sync.RWMutex
+	serverVersion string
+	desktop       *desktopManager
+	root          string
+	gitBin        string
+	mu            sync.Mutex
+	rooms         map[string]*link.Socket
+	devices       map[*link.Socket]peerDevice
+	forwards      map[string]registration
+	locks         lockTable
+	stats         statsCache
+	sessions      map[string]*channel
 }
 
 func New(root string) *Gateway {
@@ -174,8 +177,8 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 	s.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/ready" {
 			w.Header().Set("X-FnGit-Transport", transport)
-			if g.helpers.Version != "" {
-				w.Header().Set("X-FnGit-Version", g.helpers.Version)
+			if version := g.releaseVersion(); version != "" {
+				w.Header().Set("X-FnGit-Version", version)
 			}
 			w.Header().Set("X-FnGit-Bulk-KiB", strconv.Itoa(g.pace.Rate()))
 			w.WriteHeader(http.StatusNoContent)

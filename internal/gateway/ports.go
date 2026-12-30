@@ -15,16 +15,23 @@ import (
 	"time"
 
 	"fngitlink/internal/link"
+	rel "fngitlink/internal/release"
 )
 
 // 独立应用不启动 Git、GitHub 同步、仓库迁移或旧配对码服务。
 func NewUnified(root, installer string) *Gateway {
+	return newUnifiedWith(root, installer, nil, nil)
+}
+
+// newUnifiedWith 允许包内测试注入发布源和可信公钥，生产入口始终使用内置配置。
+func newUnifiedWith(root, installer string, source *rel.Source, verifier *rel.Verifier) *Gateway {
 	g := NewEmbedded(root)
 	g.access = readPermissions(root, installer)
 	g.meters = make(map[string]*ruleMeter)
 	g.checks = make(chan struct{}, 6)
 	g.ports = make(map[string][]*localPort)
 	g.loadUsage()
+	g.desktop = newDesktopManager(g, source, verifier)
 	return g
 }
 
@@ -197,7 +204,7 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 			return
 		}
 	}
-	view := portDashboard{Admin: admin, Ports: []portView{}, Computers: []link.Listing{}, Version: g.helpers.Version, ClientPort: link.GatewayPort}
+	view := portDashboard{Admin: admin, Ports: []portView{}, Computers: []link.Listing{}, Version: g.releaseVersion(), ClientPort: link.GatewayPort}
 	g.mu.Lock()
 	if r.URL.Query().Get("inspect") == "1" {
 		g.checkVisible(uid)

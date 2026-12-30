@@ -83,3 +83,53 @@ func TestHelperDownloads(t *testing.T) {
 		t.Fatal("modified download")
 	}
 }
+func TestUnifiedReleaseVersions(t *testing.T) {
+	root := t.TempDir()
+	bin := t.TempDir()
+	body := []byte("builtin-windows-client")
+	if err := os.WriteFile(filepath.Join(bin, "FnGateway.exe"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	g := NewUnified(root, "#1000")
+	g.SetServerRelease("0.3.1")
+	if err := g.LoadHelpers(bin, "0.3.0-2"); err != nil {
+		t.Fatal(err)
+	}
+	if g.releaseVersion() != "0.3.1" {
+		t.Fatalf("飞牛服务端版本应独立为 0.3.1，实际 %q", g.releaseVersion())
+	}
+	req := httptest.NewRequest("GET", link.GatewayBase+"/v1/helpers", nil)
+	req.Header.Set("X-Trim-Userid", "1000")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var index downloads
+	if err := json.Unmarshal(w.Body.Bytes(), &index); err != nil || index.Version != "0.3.0-2" || len(index.Packages) != 1 {
+		t.Fatalf("推荐下载版本应与飞牛版本分开: %s", w.Body.String())
+	}
+	if index.Packages[0].Name != "FnGateway-0.3.0-2-windows-x64.exe" {
+		t.Fatal(index.Packages[0].Name)
+	}
+	dl := httptest.NewRequest("GET", link.GatewayBase+"/v1/helpers/"+index.Packages[0].Name, nil)
+	dl.Header.Set("X-Trim-Userid", "1000")
+	dw := httptest.NewRecorder()
+	g.ServeHTTP(dw, dl)
+	if dw.Code != 200 || !bytes.Equal(dw.Body.Bytes(), body) {
+		t.Fatal("内置客户端应保持可下载")
+	}
+	// 飞牛页面显示服务端版本，不是内置或推荐客户端版本。
+	port := httptest.NewRequest("GET", link.GatewayBase+"/v1/ports", nil)
+	port.Header.Set("X-Trim-Userid", "1000")
+	port.Header.Set("X-Trim-Isadmin", "true")
+	pw := httptest.NewRecorder()
+	g.ServeHTTP(pw, port)
+	if pw.Code != 200 {
+		t.Fatal(pw.Code, pw.Body.String())
+	}
+	var dash portDashboard
+	if err := json.Unmarshal(pw.Body.Bytes(), &dash); err != nil || dash.Version != "0.3.1" {
+		t.Fatalf("界面版本应为飞牛端版本: %s", pw.Body.String())
+	}
+}

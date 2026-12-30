@@ -12,6 +12,12 @@ import (
 	"strings"
 )
 
+// BuiltinClientRelease 是随 FPK 内置的 Windows 客户端版本，构建时由 ldflags 注入。
+// 它与飞牛服务端版本、GitHub 订阅得到的推荐客户端版本相互独立。
+var BuiltinClientRelease = ""
+
+var helperVersionPattern = regexp.MustCompile(`^[0-9]{1,4}([.][0-9]{1,4}){2}(-[0-9]{1,4})?$`)
+
 type helperPackage struct {
 	Platform, Name, SHA256 string
 	Size                   int64
@@ -26,7 +32,7 @@ type downloads struct {
 // Only the two binaries from the application's own build are offered. This
 // directory is independent of user repositories and per-account settings.
 func (g *Gateway) LoadHelpers(dir, version string) error {
-	if !regexp.MustCompile("^[0-9]+([.][0-9]+){2}(-[0-9]+)?$").MatchString(version) {
+	if !helperVersionPattern.MatchString(version) {
 		return errors.New("invalid helper version")
 	}
 	index := downloads{Version: version}
@@ -59,8 +65,40 @@ func (g *Gateway) LoadHelpers(dir, version string) error {
 		}
 		index.Packages = append(index.Packages, helperPackage{Platform: spec.platform, Name: spec.name, SHA256: hex.EncodeToString(h.Sum(nil)), Size: n, file: path, info: stat})
 	}
+	g.helpersMu.Lock()
 	g.helpers = index
+	g.helpersMu.Unlock()
 	return nil
+}
+
+// helperSnapshot 返回不可变下载索引副本，读取时不持有网关全局锁。
+func (g *Gateway) helperSnapshot() downloads {
+	g.helpersMu.RLock()
+	defer g.helpersMu.RUnlock()
+	out := g.helpers
+	out.Packages = append([]helperPackage(nil), g.helpers.Packages...)
+	return out
+}
+
+// SetServerRelease 记录实际安装的飞牛端版本，用于诊断、界面显示与兼容性判断。
+func (g *Gateway) SetServerRelease(version string) {
+	if !helperVersionPattern.MatchString(version) {
+		return
+	}
+	g.mu.Lock()
+	g.serverVersion = version
+	g.mu.Unlock()
+}
+
+// releaseVersion 在独立网关中返回飞牛端版本；旧版 FnGit Link 保持原有含义。
+func (g *Gateway) releaseVersion() string {
+	g.mu.Lock()
+	server := g.serverVersion
+	g.mu.Unlock()
+	if g.ports != nil && server != "" {
+		return server
+	}
+	return g.helperSnapshot().Version
 }
 
 func (g *Gateway) serveHelpers(w http.ResponseWriter, r *http.Request, path string) {
@@ -70,15 +108,20 @@ func (g *Gateway) serveHelpers(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if len(g.helpers.Packages) == 0 {
+	if g.ports != nil && g.desktop != nil {
+		g.serveDesktopHelper(w, r, path)
+		return
+	}
+	index := g.helperSnapshot()
+	if len(index.Packages) == 0 {
 		problem(w, 503, "本次部署未包含桌面助手，请检查应用安装包。")
 		return
 	}
 	if path == "/v1/helpers" {
-		jsonReply(w, g.helpers)
+		jsonReply(w, index)
 		return
 	}
-	for _, pkg := range g.helpers.Packages {
+	for _, pkg := range index.Packages {
 		if strings.TrimPrefix(path, "/v1/helpers/") != pkg.Name {
 			continue
 		}

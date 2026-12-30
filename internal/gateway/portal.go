@@ -25,6 +25,8 @@ func (g *Gateway) portal(w http.ResponseWriter, r *http.Request, uid, path strin
 		g.portsAPI(w, r, uid)
 	case path == "/v1/helpers" || strings.HasPrefix(path, "/v1/helpers/"):
 		g.serveHelpers(w, r, path)
+	case path == "/v1/desktop" || strings.HasPrefix(path, "/v1/desktop/"):
+		g.desktopHTTP(w, r, uid, path)
 	case path == "/v1/session" && r.Method == "GET":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("FnGateway ready"))

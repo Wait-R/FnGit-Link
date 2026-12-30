@@ -71,11 +71,18 @@ func main() {
 			g.SetLocation(storage)
 		}
 		if release != "" {
+			if *unified {
+				g.SetServerRelease(release)
+			}
 			exe, err := os.Executable()
 			if err != nil {
 				log.Fatal(err)
 			}
-			if err := g.LoadHelpers(filepath.Join(filepath.Dir(exe), "helpers"), release); err != nil {
+			clientRelease := release
+			if *unified && gateway.BuiltinClientRelease != "" {
+				clientRelease = gateway.BuiltinClientRelease
+			}
+			if err := g.LoadHelpers(filepath.Join(filepath.Dir(exe), "helpers"), clientRelease); err != nil {
 				log.Printf("desktop downloads unavailable: %v", err)
 			}
 		}
@@ -83,6 +90,7 @@ func main() {
 		if !*unified {
 			g.SyncLoop(syncCtx)
 		} else {
+			go g.DesktopUpdateLoop(syncCtx)
 			g.UsageLoop(syncCtx)
 			close(usageStopped)
 		}
