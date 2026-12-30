@@ -21,7 +21,10 @@ import (
 func NewUnified(root, installer string) *Gateway {
 	g := NewEmbedded(root)
 	g.access = readPermissions(root, installer)
+	g.meters = make(map[string]*ruleMeter)
+	g.checks = make(chan struct{}, 6)
 	g.ports = make(map[string][]*localPort)
+	g.loadUsage()
 	return g
 }
 
@@ -129,6 +132,7 @@ type portInput struct {
 }
 type portView struct {
 	portRule
+	Info             *link.RuleInfo
 	Requests, Active int64
 }
 type portDashboard struct {
@@ -195,12 +199,17 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	view := portDashboard{Admin: admin, Ports: []portView{}, Computers: []link.Listing{}, Version: g.helpers.Version, ClientPort: link.GatewayPort}
 	g.mu.Lock()
+	if r.URL.Query().Get("inspect") == "1" {
+		g.checkVisible(uid)
+	}
 	view.accessView = g.sharedView(uid)
 	if admin {
 		view.Rate = g.pace.Rate()
 	}
 	for _, p := range g.ports[uid] {
-		view.Ports = append(view.Ports, portView{p.portRule, p.requests.Load(), p.active.Load()})
+		v := portView{p.portRule, nil, p.requests.Load(), p.active.Load()}
+		v.Info = g.ownerInfo(uid, p.ID, &v.Name, p.Enabled)
+		view.Ports = append(view.Ports, v)
 	}
 	for s, d := range g.devices {
 		if d.uid == uid && !s.IsClosed() {
@@ -211,6 +220,7 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 		if strings.HasPrefix(k, uid+"/") && !row.owner.IsClosed() {
 			v := row.service
 			v.Device = g.devices[row.owner].name()
+			v.Info = g.ownerInfo(uid, v.ID, &v.Name, true)
 			view.Computers = append(view.Computers, v)
 		}
 	}
@@ -288,6 +298,9 @@ func (g *Gateway) updatePort(uid string, in portInput) (int, string) {
 	g.ports[uid] = next
 	if old != nil && g.localByID(uid, old.ID) != old {
 		old.cancel()
+	}
+	if in.Action == "remove" && old != nil {
+		delete(g.meters, uid+"/"+old.ID)
 	}
 	if in.Action == "remove" && old != nil && !g.forgetGrants(uid, old.ID, true) {
 		return 500, "端口已移除并停止服务，但分享记录清理失败，请刷新并手动撤销。"

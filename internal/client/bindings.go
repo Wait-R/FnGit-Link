@@ -186,3 +186,43 @@ func (c *Client) syncPorts(s *link.Socket) {
 		}
 	}
 }
+
+// 仅请操作系统选择回环端口。返回前关闭试占用的套接字，用户确认时由 mapPort 再次申请。
+func (c *Client) suggestPort(id string, gen uint64) (int, error) {
+	st := c.status()
+	if !c.unified || !st.Online || gen != st.Generation || c.fwd.prefsError || !validKey.MatchString(id) {
+		return 0, errors.New("当前连接已变化，请刷新")
+	}
+	c.forwardStatus(&st)
+	found := false
+	blocked := map[int]bool{}
+	for _, item := range st.Forwards {
+		if item.ID == id && item.Online && item.TCP && !item.Local {
+			found = true
+		}
+		if item.MappedPort > 0 {
+			blocked[item.MappedPort] = true
+		}
+	}
+	if !found {
+		return 0, errors.New("请选择在线的远端 TCP 连接")
+	}
+	for range 8 {
+		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			break
+		}
+		n := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		addr := "127.0.0.1:" + strconv.Itoa(n)
+		for _, v := range c.fwd.saved {
+			if v.Target == addr {
+				blocked[n] = true
+			}
+		}
+		if !blocked[n] && addr != c.addr {
+			return n, nil
+		}
+	}
+	return 0, errors.New("未找到可用端口，请手动输入")
+}

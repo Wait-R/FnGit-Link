@@ -60,14 +60,21 @@ func (e endpoint) write(ctx context.Context, data []byte) error {
 func pipeTCP(ctx context.Context, a, b endpoint) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	copyFrame := func(from, to endpoint) error {
+	m := trafficFor(ctx)
+	copyFrame := func(from, to endpoint, sent bool) error {
 		buf := make([]byte, frameSize)
 		for {
 			data, err := from.read(ctx, buf)
 			if err != nil {
 				return err
 			}
-			if err = to.write(ctx, data); err != nil {
+			_, err = m.send(ctx, data, sent, true, func(p []byte) (int, error) {
+				if e := to.write(ctx, p); e != nil {
+					return 0, e
+				}
+				return len(p), nil
+			})
+			if err != nil {
 				return err
 			}
 			if len(data) == 0 {
@@ -76,8 +83,8 @@ func pipeTCP(ctx context.Context, a, b endpoint) {
 		}
 	}
 	done := make(chan error, 2)
-	go func() { done <- copyFrame(a, b) }()
-	go func() { done <- copyFrame(b, a) }()
+	go func() { done <- copyFrame(a, b, false) }()
+	go func() { done <- copyFrame(b, a, true) }()
 	n := 0
 wait:
 	for n < 2 {

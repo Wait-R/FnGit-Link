@@ -1,6 +1,7 @@
 package link
 
 import (
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -57,6 +58,11 @@ func siteProxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, hos
 		},
 		ModifyResponse: func(res *http.Response) error {
 			if res.StatusCode == http.StatusSwitchingProtocols {
+				if m := trafficFor(r.Context()); m != nil {
+					if stream, ok := res.Body.(io.ReadWriteCloser); ok {
+						res.Body = &countUpgrade{stream, r.Context(), m}
+					}
+				}
 				return nil
 			}
 			if provider {

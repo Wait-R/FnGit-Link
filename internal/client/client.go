@@ -30,6 +30,8 @@ var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
 	AccountID  string
+	Rules      bool `json:",omitempty"`
+	Suggested  int  `json:",omitempty"`
 	Rate       int
 	DeviceName string
 	Username   string
@@ -194,7 +196,9 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Action, URL, Key, Target, ReplaceID string
 			Generation                          uint64
 			Rate                                *int
-			Enabled, Models, TCP                bool
+			Enabled, Models, TCP, Inspect       bool
+			TTL                                 int64
+			Pin                                 *bool
 			Port                                int
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
@@ -203,7 +207,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "map-port", "device-name", "bandwidth", "diagnose":
+			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
 				return
@@ -231,6 +235,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.taskAPI(w, in.Action, in.taskRequest)
 			return
 		}
+		var suggested int
 		var redirect string
 		var err error
 		switch in.Action {
@@ -299,14 +304,20 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "disconnect":
 			c.disconnect()
-		case "share", "revoke":
-			err = c.sharePort(r.Context(), in.Action, in.ID, in.Target, in.Generation)
+		case "share", "revoke", "settings":
+			err = c.sharePort(r.Context(), link.RuleAction{Action: in.Action, ID: in.ID, Recipient: in.Target, TTL: in.TTL, Name: in.Name, Limit: in.Rate, Pin: in.Pin}, in.Generation)
+		case "suggest-port":
+			suggested, err = c.suggestPort(in.ID, in.Generation)
 		case "map-port":
 			err = c.mapPort(r.Context(), in.ID, in.Port, in.Generation, in.ReplaceID)
 		case "device-name", "forward-watch", "watch-clear":
 			err = c.setDevice(r.Context(), in.Action, in.Name, in.ID, in.Enabled, in.Generation)
 		case "forward-add", "forward-toggle", "forward-delete", "forward-list":
-			err = c.changeForward(r.Context(), in.Action, in.ID, in.Name, in.Target, in.Enabled, in.TCP && c.unified)
+			ctx := r.Context()
+			if in.Inspect && in.Action == "forward-list" {
+				ctx = context.WithValue(ctx, inspectKey{}, true)
+			}
+			err = c.changeForward(ctx, in.Action, in.ID, in.Name, in.Target, in.Enabled, in.TCP && c.unified)
 			if err == nil && c.desktop && !c.unified && in.Action == "forward-list" {
 				c.checkServices()
 			}
@@ -323,6 +334,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		st := c.status()
+		st.Suggested = suggested
 		c.forwardStatus(&st)
 		json.NewEncoder(w).Encode(struct {
 			Status
@@ -544,6 +556,22 @@ func (c *Client) start(ctx context.Context, mode string, port int, key string) e
 	return nil
 }
 func (c *Client) provide(w http.ResponseWriter, r *http.Request) {
+	if c.unified && r.URL.Path == "/check" && r.Method == "POST" {
+		id := r.Header.Get(link.ShareHeader)
+		c.mu.RLock()
+		run := c.fwd.live[id]
+		c.mu.RUnlock()
+		if run == nil || run.ctx.Err() != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(run.ctx, cancel)()
+		w.Header().Set("X-FnGit-Reach", link.Reachable(ctx, run.target, run.tcp))
+		w.WriteHeader(204)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/f/") || c.unified && (strings.HasPrefix(r.URL.Path, "/web/") || strings.HasPrefix(r.URL.Path, "/tcp/")) {
 		id, _ := link.ForwardPath(r.URL.Path)
 		if id == r.Header.Get(link.ShareHeader) {

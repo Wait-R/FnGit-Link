@@ -61,6 +61,7 @@ func main() {
 	var ready atomic.Pointer[gateway.Gateway]
 	syncCtx, cancelSync := context.WithCancel(context.Background())
 	defer cancelSync()
+	usageStopped := make(chan struct{})
 	go func() {
 		var g *gateway.Gateway
 		if *unified {
@@ -81,6 +82,9 @@ func main() {
 		ready.Store(g)
 		if !*unified {
 			g.SyncLoop(syncCtx)
+		} else {
+			g.UsageLoop(syncCtx)
+			close(usageStopped)
 		}
 	}()
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -96,5 +100,9 @@ func main() {
 	go func() { <-ch; srv.Close() }()
 	if err = srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+	if *unified && ready.Load() != nil {
+		cancelSync()
+		<-usageStopped
 	}
 }

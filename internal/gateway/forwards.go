@@ -85,13 +85,19 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		g.devices[s] = self
 		counts := map[*link.Socket]int{}
 		if g.ports != nil {
+			info.Rules = true
+			if r.Header.Get("X-FnGit-Inspect") == "1" {
+				g.checkVisible(uid)
+			}
 			view := g.sharedView(uid)
 			info.Username = view.Username
 			info.Outgoing = view.Outgoing
 			info.Services = append(info.Services, view.Received...)
 			for _, p := range g.ports[uid] {
 				if p.Enabled {
-					info.Services = append(info.Services, link.Listing{ID: p.ID, Name: p.Name, Device: "飞牛 NAS", NAS: true, TCP: p.TCP})
+					item := link.Listing{ID: p.ID, Name: p.Name, Device: "飞牛 NAS", NAS: true, TCP: p.TCP}
+					item.Info = g.ownerInfo(uid, p.ID, &item.Name, true)
+					info.Services = append(info.Services, item)
 				}
 			}
 		}
@@ -99,6 +105,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			if strings.HasPrefix(key, uid+"/") && !row.owner.IsClosed() {
 				item := row.service
 				item.Device = g.devices[row.owner].name()
+				if g.ports != nil {
+					item.Info = g.ownerInfo(uid, item.ID, &item.Name, true)
+				}
 				info.Services = append(info.Services, item)
 				counts[row.owner]++
 			}
@@ -140,6 +149,10 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		}
 		row := g.forwards[owner+"/"+source]
 		local := g.localByID(owner, source)
+		var traffic *link.Traffic
+		if g.ports != nil && (local != nil && local.Enabled && local.TCP == tcp || row.owner != nil && row.service.TCP == tcp) {
+			traffic = &g.meter(owner, source).traffic
+		}
 		g.mu.Unlock()
 		if shared {
 			if fromNAS != (local != nil) || tcp != grantedTCP {
@@ -158,6 +171,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			if !web && !tcp {
 				w = &aliasWriter{ResponseWriter: w, source: source, alias: id}
 			}
+		}
+		if traffic != nil {
+			var done func()
+			w, r, done = traffic.Track(w, r, &g.pace, tcp)
+			defer done()
 		}
 		if local != nil && local.TCP == tcp {
 			if tcp {
@@ -215,6 +233,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			return
 		}
 		meta.Device = ""
+		meta.Info = nil
 		meta.NAS = false
 		meta.SharedBy = ""
 		if g.ports == nil {
@@ -234,6 +253,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			g.mu.Unlock()
 			http.Error(w, "未能撤销分享", 500)
 			return
+		}
+		if path == "/forward-delete" {
+			delete(g.meters, key)
 		}
 		if g.forwards[key].owner == s {
 			delete(g.forwards, key)

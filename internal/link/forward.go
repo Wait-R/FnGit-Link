@@ -12,10 +12,11 @@ import (
 // are advertised to other desktops belonging to this NAS account.
 type Listing struct {
 	ID, Name string
-	Device   string `json:",omitempty"`
-	NAS      bool   `json:",omitempty"`
-	TCP      bool   `json:",omitempty"`
-	SharedBy string `json:",omitempty"`
+	Info     *RuleInfo `json:",omitempty"`
+	Device   string    `json:",omitempty"`
+	NAS      bool      `json:",omitempty"`
+	TCP      bool      `json:",omitempty"`
+	SharedBy string    `json:",omitempty"`
 }
 
 const GatewayBase = "/app/fngateway"
@@ -31,9 +32,34 @@ func ValidAlias(name string) bool {
 	return name == "" || ValidLabel(name) && utf8.RuneCountInString(name) <= 24
 }
 
-type Permission struct{ ID, Source, Name, Recipient, User string }
+type Permission struct {
+	ID, Source, Name, Recipient, User string
+	Expires                           int64 `json:",omitempty"`
+}
+
+// 统计只提供给规则所有者。接收者只获得自己的置顶状态、有效期和可达性。
+type RuleInfo struct {
+	Pinned  bool   `json:",omitempty"`
+	Expires int64  `json:",omitempty"`
+	Reach   string `json:",omitempty"`
+	Checked int64  `json:",omitempty"`
+	Limit   int    `json:",omitempty"`
+	Usage   *Usage `json:",omitempty"`
+}
+type Usage struct {
+	Sent, Received, SendSpeed, ReceiveSpeed, Active, Requests, Last int64
+}
+type RuleAction struct {
+	Action, ID string
+	Recipient  string `json:",omitempty"`
+	TTL        int64  `json:",omitempty"`
+	Name       string `json:",omitempty"`
+	Limit      *int   `json:",omitempty"`
+	Pin        *bool  `json:",omitempty"`
+}
 
 type Directory struct {
+	Rules        bool `json:",omitempty"`
 	Username     string
 	Outgoing     []Permission
 	UID, Profile string

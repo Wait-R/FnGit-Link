@@ -52,6 +52,7 @@ type running struct {
 // Inbound requests only need the current allow-list, protected by c.mu.
 type forwarding struct {
 	username              string
+	rules                 bool
 	outgoing              []link.Permission
 	bindings              map[string]*binding
 	storage, profile, uid string
@@ -184,9 +185,15 @@ func (c *Client) clearForwardsLocked() {
 	}
 	c.fwd = forwarding{storage: c.fwd.storage}
 }
+
+type inspectKey struct{}
+
 func (c *Client) directory(ctx context.Context, s *link.Socket) (link.Directory, error) {
 	var info link.Directory
 	req, _ := http.NewRequestWithContext(ctx, "GET", "http://link/forward-list", nil)
+	if c.unified && ctx.Value(inspectKey{}) == true {
+		req.Header.Set("X-FnGit-Inspect", "1")
+	}
 	if c.desktop && c.fwd.prefs.Alias != "" {
 		req.Header.Set("X-FnGit-Device", c.fwd.prefs.Alias)
 	}
@@ -249,6 +256,7 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 	if c.desktop && !c.unified && c.queue == nil {
 		c.attachQueue(s)
 	}
+	c.fwd.rules = info.Rules
 	c.fwd.remote = info.Services
 	c.fwd.username = info.Username
 	c.fwd.outgoing = info.Outgoing
@@ -396,6 +404,15 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 }
 func (c *Client) forwardStatus(st *Status) {
 	st.Warning = c.fwd.warning
+	st.Rules = st.Online && c.fwd.rules
+	details := make(map[string]link.Listing)
+	if st.Rules {
+		for _, v := range c.fwd.remote {
+			if v.SharedBy == "" && !v.NAS {
+				details[v.ID] = v
+			}
+		}
+	}
 	// 列表快照取得后才会恢复发布。用当前成功注册的服务数修正本机这一行。
 	if st.Online {
 		st.Devices = slices.Clone(c.fwd.devices)
@@ -417,6 +434,10 @@ func (c *Client) forwardStatus(st *Status) {
 		row := Forward{savedForward: entry, Local: true, URL: base + entry.ID}
 		if live := c.fwd.live[entry.ID]; live != nil && st.Online {
 			row.Online = true
+			if v, ok := details[entry.ID]; ok {
+				row.Info = v.Info
+				row.Name = v.Name
+			}
 			row.Requests = live.requests.Load()
 			row.Active = live.active.Load()
 		}
@@ -529,19 +550,22 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	link.ProxyService(w, r.WithContext(ctx), run.target)
 }
 
-// 电脑端只发送连接标识与收件人，身份由已登录的多路连接提供。
-func (c *Client) sharePort(ctx context.Context, action, id, recipient string, generation uint64) error {
+// 仅经配对通道提交。旧飞牛端不能将限时分享静默降级成永久分享。
+func (c *Client) sharePort(ctx context.Context, in link.RuleAction, generation uint64) error {
+	if !c.fwd.rules && (in.Action == "settings" || in.TTL != 0) {
+		return errors.New("请先升级飞牛端至 0.3.0")
+	}
 	st := c.status()
-	if !c.unified || !st.Online || st.Generation != generation || !validKey.MatchString(id) {
+	if !c.unified || !st.Online || st.Generation != generation || !validKey.MatchString(in.ID) {
 		return errors.New("当前连接已变化，请刷新")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	data, _ := json.Marshal(map[string]string{"Action": action, "ID": id, "Recipient": recipient})
+	data, _ := json.Marshal(in)
 	req, _ := http.NewRequestWithContext(ctx, "POST", "http://link/forward-share", bytes.NewReader(data))
 	res, err := c.peer.Transport.RoundTrip(req)
 	if err != nil {
-		return errors.New("提交失败，请刷新核对授权状态")
+		return errors.New("提交失败，请刷新核对规则状态")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
@@ -549,7 +573,7 @@ func (c *Client) sharePort(ctx context.Context, action, id, recipient string, ge
 		if json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&msg) == nil && msg.Error != "" {
 			return errors.New(msg.Error)
 		}
-		return errors.New("分享失败，请检查飞牛网关版本")
+		return errors.New("操作失败，请检查飞牛网关版本")
 	}
 	return c.refreshForwards(ctx, c.peer)
 }

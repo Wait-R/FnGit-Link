@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -24,10 +25,12 @@ type accessFile struct {
 	Owner  string
 	People map[string]person
 	Grants map[string]grantRecord
+	Rules  map[string]ruleOption `json:",omitempty"`
 }
 type grantRecord struct {
 	From, To, Source, Name string
 	NAS, TCP               bool
+	Expires                int64 `json:",omitempty"`
 }
 type activeGrant struct {
 	ctx  context.Context
@@ -45,7 +48,12 @@ const accessName = "gateway-access.json"
 func validAccount(value string) bool {
 	return value != "" && len(value) <= 256 && utf8.ValidString(value) && strings.TrimSpace(value) == value && strings.IndexFunc(value, func(c rune) bool { return unicode.IsControl(c) || unicode.In(c, unicode.Cf) }) < 0
 }
-func newGrant() activeGrant {
+func (v grantRecord) expired() bool { return v.Expires != 0 && time.Now().Unix() >= v.Expires }
+func newGrant(v grantRecord) activeGrant {
+	if v.Expires != 0 {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Unix(v.Expires, 0))
+		return activeGrant{ctx, cancel}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return activeGrant{ctx, cancel}
 }
@@ -63,12 +71,24 @@ func readPermissions(root, installer string) *permissions {
 			return p
 		}
 	}
-	for id, v := range p.Grants {
-		if !keyPattern.MatchString(id) || !keyPattern.MatchString(v.Source) || p.People[v.To].Name == "" || p.People[v.From].Name == "" || v.To == v.From || !link.ValidLabel(v.Name) {
+	for key, rule := range p.Rules {
+		uid, id, _ := strings.Cut(key, "/")
+		if !uidPattern.MatchString(uid) || !keyPattern.MatchString(id) || !rule.valid() {
 			p.failed = true
 			return p
 		}
-		p.active[id] = newGrant()
+	}
+	for id, v := range p.Grants {
+		if v.Expires < 0 || !keyPattern.MatchString(id) || !keyPattern.MatchString(v.Source) || p.People[v.To].Name == "" || p.People[v.From].Name == "" || v.To == v.From || !link.ValidLabel(v.Name) {
+			p.failed = true
+			return p
+		}
+		if v.expired() {
+			delete(p.Grants, id)
+			delete(p.Rules, v.To+"/"+id)
+			continue
+		}
+		p.active[id] = newGrant(v)
 	}
 	return p
 }
@@ -112,7 +132,7 @@ func (g *Gateway) manages(uid string, admin bool) bool {
 	return admin && g.access.Owner == uid && g.access.People[uid].Admin
 }
 
-type shareInput struct{ Action, ID, Recipient string }
+type shareInput = link.RuleAction
 type accessView struct {
 	Username, UID string
 	Outgoing      []link.Permission
@@ -142,10 +162,19 @@ func (p *permissions) find(value string) string {
 
 // 写盘成功后再切换目录，撤销同步取消已经建立的 HTTP、事件流与网页连接。
 // 调用方持有 g.mu。
-func (g *Gateway) storeGrants(next map[string]grantRecord) bool {
+func (g *Gateway) storeGrants(next map[string]grantRecord, removed ...string) bool {
 	p := g.access
 	state := p.accessFile
 	state.Grants = next
+	state.Rules = maps.Clone(p.Rules)
+	for _, k := range removed {
+		delete(state.Rules, k)
+	}
+	for id, v := range p.Grants {
+		if _, keep := next[id]; !keep {
+			delete(state.Rules, v.To+"/"+id)
+		}
+	}
 	if saveJSON(g.root, accessName, state) != nil {
 		return false
 	}
@@ -157,7 +186,7 @@ func (g *Gateway) storeGrants(next map[string]grantRecord) bool {
 	}
 	for id := range next {
 		if _, ok := p.active[id]; !ok {
-			p.active[id] = newGrant()
+			p.active[id] = newGrant(next[id])
 		}
 	}
 	p.accessFile = state
@@ -173,7 +202,14 @@ func (g *Gateway) forgetGrants(uid, id string, nas bool) bool {
 			delete(next, key)
 		}
 	}
-	return next == nil || g.storeGrants(next)
+	k := uid + "/" + id
+	if next == nil && g.access.Rules[k] == (ruleOption{}) {
+		return true
+	}
+	if next == nil {
+		next = maps.Clone(g.access.Grants)
+	}
+	return g.storeGrants(next, k)
 }
 func (g *Gateway) shareAPI(w http.ResponseWriter, r *http.Request, uid string, desktop bool) {
 	if r.Method != "POST" {
@@ -210,7 +246,15 @@ func (g *Gateway) changeShare(uid string, in shareInput) (int, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := g.access
+	if in.Action == "settings" {
+		return g.editRule(uid, in)
+	}
 	next := maps.Clone(p.Grants)
+	for id, v := range next {
+		if v.expired() {
+			delete(next, id)
+		}
+	}
 	switch in.Action {
 	case "share":
 		v := grantRecord{From: uid, Source: in.ID}
@@ -223,6 +267,15 @@ func (g *Gateway) changeShare(uid string, in shareInput) (int, string) {
 			v.TCP = x.service.TCP
 		} else {
 			return 403, "只能分享自己创建的连接，电脑端口需在线"
+		}
+		if in.TTL < 0 || in.TTL > 365*86400 {
+			return 400, "分享时长须在一年内"
+		}
+		if in.TTL > 0 {
+			v.Expires = time.Now().Unix() + in.TTL
+		}
+		if alias := p.Rules[uid+"/"+in.ID].Name; alias != "" {
+			v.Name = alias
 		}
 		v.To = p.find(in.Recipient)
 		if v.To == "" {
@@ -266,11 +319,11 @@ func (g *Gateway) changeShare(uid string, in shareInput) (int, string) {
 func (g *Gateway) sharedRoute(uid, id string) (grantRecord, context.Context, bool) {
 	p := g.access
 	v, ok := p.Grants[id]
-	if !ok || v.To != uid {
+	if !ok || v.To != uid || v.expired() {
 		return grantRecord{}, nil, false
 	}
 	run := p.active[id]
-	if run.ctx.Err() != nil {
+	if run.ctx == nil || run.ctx.Err() != nil {
 		return grantRecord{}, nil, false
 	}
 	return v, run.ctx, true
@@ -279,8 +332,11 @@ func (g *Gateway) sharedView(uid string) accessView {
 	p := g.access
 	view := accessView{Username: p.People[uid].Name, UID: uid, Outgoing: []link.Permission{}, Received: []link.Listing{}}
 	for id, v := range p.Grants {
+		if v.expired() {
+			continue
+		}
 		if v.From == uid {
-			view.Outgoing = append(view.Outgoing, link.Permission{ID: id, Source: v.Source, Name: v.Name, Recipient: p.People[v.To].Name, User: v.To})
+			view.Outgoing = append(view.Outgoing, link.Permission{ID: id, Source: v.Source, Name: v.Name, Recipient: p.People[v.To].Name, User: v.To, Expires: v.Expires})
 		}
 		if _, _, ok := g.sharedRoute(uid, id); !ok {
 			continue
@@ -293,7 +349,7 @@ func (g *Gateway) sharedView(uid string) accessView {
 		} else if x := g.forwards[v.From+"/"+v.Source]; x.owner == nil || x.owner.IsClosed() || x.service.TCP != v.TCP {
 			continue
 		}
-		view.Received = append(view.Received, link.Listing{ID: id, Name: v.Name, NAS: v.NAS, TCP: v.TCP, SharedBy: p.People[v.From].Name})
+		view.Received = append(view.Received, link.Listing{ID: id, Name: v.Name, NAS: v.NAS, TCP: v.TCP, SharedBy: p.People[v.From].Name, Info: g.recipientInfo(uid, id, v)})
 	}
 	slices.SortFunc(view.Outgoing, func(a, b link.Permission) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(view.Received, func(a, b link.Listing) int { return strings.Compare(a.ID, b.ID) })
@@ -307,7 +363,7 @@ func (g *Gateway) prepareShares(uid string) error {
 	g.mu.Lock()
 	owners := map[string]bool{}
 	for _, v := range g.access.Grants {
-		if v.NAS && v.To == uid {
+		if v.NAS && v.To == uid && !v.expired() {
 			owners[v.From] = true
 		}
 	}

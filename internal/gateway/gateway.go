@@ -33,6 +33,8 @@ var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
 	access     *permissions
+	meters     map[string]*ruleMeter
+	checks     chan struct{}
 	ports      map[string][]*localPort // 仅独立网关启用，按飞牛账号隔离
 	pace       link.Pacer
 	location   *Location
@@ -156,6 +158,10 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 		delete(g.devices, s)
 		for k, row := range g.forwards {
 			if row.owner == s {
+				if m := g.meters[k]; m != nil {
+					m.peer = nil
+					m.checked = time.Time{}
+				}
 				delete(g.forwards, k)
 			}
 		}
