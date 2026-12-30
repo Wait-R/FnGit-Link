@@ -41,7 +41,10 @@ func TestUnifiedSettingsAndUsage(t *testing.T) {
 			if nas {
 				changePort(t, s, "1001", fmt.Sprintf(`{"Action":"add","Port":%d}`, port), 200)
 			} else {
-				operate(t, own, fmt.Sprintf(`{"Action":"forward-add","Target":"%d"}`, port), 200)
+				published := operate(t, own, fmt.Sprintf(`{"Action":"forward-add","Target":"%d"}`, port), 200)
+				if len(published.Forwards) != 1 || published.Forwards[0].Info == nil || published.Forwards[0].Info.Usage == nil {
+					t.Fatal("新发布的连接未立即返回详情")
+				}
 			}
 			orig := serviceList(t, own).Forwards[0]
 			shareAction(t, s, "1001", "share", orig.ID, "#1002", 200)
@@ -92,6 +95,12 @@ func TestUnifiedSettingsAndUsage(t *testing.T) {
 			shareAction(t, s, "1001", "revoke", alias.ID, "", 200)
 			if len(serviceList(t, guest).Inactive) != 0 {
 				t.Fatal("撤销后仍然显示占位信息")
+			}
+			if !nas {
+				again := operate(t, own, fmt.Sprintf(`{"action":"forward-toggle","ID":%q,"Enabled":true}`, orig.ID), 200)
+				if len(again.Forwards) != 1 || again.Forwards[0].Info == nil || again.Forwards[0].Info.Limit != 64 || again.Forwards[0].Name != "新名字" {
+					t.Fatal("恢复后未立即返回既有限速和名称")
+				}
 			}
 		})
 	}

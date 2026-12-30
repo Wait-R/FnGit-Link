@@ -257,16 +257,40 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 	if c.desktop && !c.unified && c.queue == nil {
 		c.attachQueue(s)
 	}
+	c.fwd.warning = ""
+	if c.fwd.prefsError {
+		c.fwd.warning = "设备偏好不可读，已暂停自动监测并保留原文件。"
+	}
+	published := false
+	for _, entry := range c.fwd.saved {
+		if entry.Enabled && c.fwd.live[entry.ID] == nil {
+			if err := c.publishForward(ctx, s, entry); err != nil {
+				c.fwd.warning = err.Error()
+			} else {
+				published = true
+			}
+		}
+	}
+	// 初次读取的目录早于注册。本批全部发布完再补读一次，避免新连接要等下轮轮询才有详情。
+	if c.unified && info.Rules && published {
+		next, readErr := c.directory(ctx, s)
+		if readErr != nil {
+			if c.fwd.warning == "" {
+				c.fwd.warning = "连接已发布，详情暂未更新，请刷新。"
+			}
+		} else if next.Profile != info.Profile || next.UID != info.UID {
+			c.disconnect()
+			return errors.New("设备或账号已变化，请重新连接")
+		} else {
+			info = next
+		}
+	}
 	c.fwd.rules = info.Rules
 	c.fwd.remote = info.Services
 	c.fwd.username = info.Username
 	c.fwd.outgoing = info.Outgoing
 	c.fwd.inactive = info.Inactive
 	c.fwd.devices = info.Devices
-	c.fwd.warning = ""
-	if c.fwd.prefsError {
-		c.fwd.warning = "设备偏好不可读，已暂停自动监测并保留原文件。"
-	}
 	if c.unified && info.Rules {
 		// 同步本机名称缓存，暂停或重连时也显示上次的名称，原端口和标识保持不变。
 		var updated []savedForward
@@ -285,13 +309,6 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		}
 		if updated != nil && c.saveConfig(updated) != nil {
 			c.fwd.warning = "名称已在飞牛更新，本机名称缓存写入失败。"
-		}
-	}
-	for _, entry := range c.fwd.saved {
-		if entry.Enabled && c.fwd.live[entry.ID] == nil {
-			if err := c.publishForward(ctx, s, entry); err != nil {
-				c.fwd.warning = err.Error()
-			}
 		}
 	}
 	if c.unified {
