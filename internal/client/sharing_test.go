@@ -209,3 +209,147 @@ func TestUnifiedTCP(t *testing.T) {
 		})
 	}
 }
+
+// 电脑提供端走桌面分享接口。撤销后，旧链接和运行中的流都必须失效。
+func TestUnifiedDesktopShareLifecycle(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	_, owner := portalClient(t, s, "1001", t.TempDir())
+	_, guest := portalClient(t, s, "1002", t.TempDir())
+	_, other := portalClient(t, s, "1003", t.TempDir())
+	closed := make(chan struct{})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: ok\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(closed)
+			case <-time.After(6 * time.Second):
+			}
+			return
+		}
+		fmt.Fprint(w, r.URL.RequestURI())
+	}))
+	defer app.Close()
+	st := operate(t, owner, fmt.Sprintf(`{"action":"forward-add","target":"%d"}`, app.Listener.Addr().(*net.TCPAddr).Port), 200)
+	id := st.Forwards[0].ID
+	act := func(base, op, key, to string, gen uint64, code int) Status {
+		return operate(t, base, fmt.Sprintf(`{"action":%q,"id":%q,"target":%q,"generation":%d}`, op, key, to, gen), code)
+	}
+	act(owner, "share", id, "#1001", st.Generation, 400)
+	act(owner, "share", id, "#1002", st.Generation+1, 400)
+	act(owner, "share", id, "#1002", st.Generation, 200)
+	received := serviceList(t, guest)
+	if len(received.Forwards) != 1 || len(serviceList(t, other).Forwards) != 0 {
+		t.Fatal("接收者目录不正确")
+	}
+	row := received.Forwards[0]
+	act(guest, "share", row.ID, "#1003", received.Generation, 400)
+	act(guest, "revoke", row.ID, "", received.Generation, 400)
+	check := func(address string, want int) {
+		const path = "/folder/a%2Fb?tag=1&tag=2"
+		r, e := (&http.Client{Timeout: 5 * time.Second}).Get(address + path)
+		must(t, e)
+		defer r.Body.Close()
+		data, e := io.ReadAll(r.Body)
+		must(t, e)
+		if r.StatusCode != want || want == 200 && string(data) != path {
+			t.Fatalf("转发状态或路径不符 %d %q", r.StatusCode, data)
+		}
+	}
+	check(row.URL, 200)
+	r, e := (&http.Client{Timeout: 8 * time.Second}).Get(row.URL + "/stream")
+	must(t, e)
+	defer r.Body.Close()
+	buf := make([]byte, len("data: ok\n\n"))
+	_, e = io.ReadFull(r.Body, buf)
+	must(t, e)
+	if string(buf) != "data: ok\n\n" {
+		t.Fatal("未收到流式首条事件")
+	}
+	act(owner, "revoke", row.ID, "", st.Generation, 200)
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("撤销后电脑端仍在传输")
+	}
+	act(owner, "share", id, "#1002", st.Generation, 200)
+	again := serviceList(t, guest)
+	if len(again.Forwards) != 1 || again.Forwards[0].ID == row.ID {
+		t.Fatal("再次分享没有更换标识")
+	}
+	check(row.URL, 503)
+	check(again.Forwards[0].URL, 200)
+	operate(t, owner, fmt.Sprintf(`{"action":"forward-delete","id":%q}`, id), 200)
+	if len(serviceList(t, guest).Forwards) != 0 || len(serviceList(t, owner).Outgoing) != 0 {
+		t.Fatal("移除服务后仍保留授权")
+	}
+}
+
+// 共用一个访问端及其配置目录，覆盖断线、换账号、抢占端口和离线撤销。
+func TestUnifiedSharedTCPReconnect(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "回显成功")
+	}))
+	defer app.Close()
+	changePort(t, s, "1001", fmt.Sprintf(`{"Action":"add","Port":%d,"TCP":true}`, app.Listener.Addr().(*net.TCPAddr).Port), 200)
+	_, owner := portalClient(t, s, "1001", t.TempDir())
+	c, base := portalClient(t, s, "1002", t.TempDir())
+	shareAction(t, s, "1001", "share", serviceList(t, owner).Forwards[0].ID, "#1002", 200)
+	st := serviceList(t, base)
+	id := st.Forwards[0].ID
+	local := freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", local)
+	input := fmt.Sprintf(`{"action":"map-port","id":%q,"port":%d,"generation":%d}`, id, local, st.Generation)
+	if !operate(t, base, input, 200).Forwards[0].Bound {
+		t.Fatal("映射未建立")
+	}
+	disconnect := func() { operate(t, base, `{"action":"disconnect"}`, 200) }
+	login := func(uid string) Status {
+		connectTestPeer(t, c, base, s.URL, uid, nil)
+		return serviceList(t, base)
+	}
+	disconnect()
+	if other := login("1003"); len(other.Forwards) != 0 {
+		t.Fatal("切换账号后仍有上一账号的映射")
+	}
+	occupied, e := net.Listen("tcp4", addr)
+	must(t, e)
+	defer occupied.Close()
+	disconnect()
+	st = login("1002")
+	if len(st.Forwards) != 1 || st.Forwards[0].Bound || st.Forwards[0].MappedPort != local || st.Warning == "" {
+		t.Fatal("重连时端口被占用，未保留映射和提示")
+	}
+	operate(t, base, input, 400)
+	must(t, occupied.Close())
+	st = serviceList(t, base)
+	if !st.Forwards[0].Bound || st.Warning != "" {
+		t.Fatal("端口释放后刷新未恢复监听")
+	}
+	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	r, e := client.Get("http://" + addr + "/")
+	must(t, e)
+	data, e := io.ReadAll(r.Body)
+	r.Body.Close()
+	must(t, e)
+	if string(data) != "回显成功" {
+		t.Fatal("恢复后 TCP 数据异常")
+	}
+	disconnect()
+	shareAction(t, s, "1001", "revoke", id, "", 200)
+	st = login("1002")
+	if len(st.Forwards) != 1 || st.Forwards[0].Bound || st.Forwards[0].Online || st.Forwards[0].MappedPort != local {
+		t.Fatal("离线撤销后只能保留未监听的本机设置")
+	}
+	if conn, err := net.DialTimeout("tcp4", addr, time.Second); err == nil {
+		conn.Close()
+		t.Fatal("撤销后端口仍在监听")
+	}
+	st = operate(t, base, fmt.Sprintf(`{"action":"map-port","id":%q,"port":0,"generation":%d}`, id, st.Generation), 200)
+	if len(st.Forwards) != 0 {
+		t.Fatal("解除离线映射失败")
+	}
+}
