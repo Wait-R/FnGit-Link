@@ -36,6 +36,7 @@ type Status struct {
 	DeviceName string
 	Username   string
 	Outgoing   []link.Permission
+	Inactive   []link.Listing `json:",omitempty"`
 	Devices    []link.Device
 	Generation uint64
 	Offer      string

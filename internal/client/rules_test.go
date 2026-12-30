@@ -77,6 +77,22 @@ func TestUnifiedSettingsAndUsage(t *testing.T) {
 			if strings.Contains(changePort(t, s, "1002", "", 200), `"Usage"`) {
 				t.Fatal("分享泄露全局统计")
 			}
+			if nas {
+				changePort(t, s, "1001", fmt.Sprintf(`{"Action":"toggle","ID":%q,"Enabled":false}`, orig.ID), 200)
+			} else {
+				paused := operate(t, own, fmt.Sprintf(`{"action":"forward-toggle","ID":%q,"Enabled":false}`, orig.ID), 200)
+				if paused.Forwards[0].Name != "新名字" {
+					t.Fatal("暂停后丢失新名称")
+				}
+			}
+			off := serviceList(t, guest)
+			if len(off.Forwards) != 0 || len(off.Inactive) != 1 || off.Inactive[0].Info.Usage != nil {
+				t.Fatal("暂停连接应只显示状态")
+			}
+			shareAction(t, s, "1001", "revoke", alias.ID, "", 200)
+			if len(serviceList(t, guest).Inactive) != 0 {
+				t.Fatal("撤销后仍然显示占位信息")
+			}
 		})
 	}
 }
@@ -141,5 +157,79 @@ func TestUnifiedExpirationTCP(t *testing.T) {
 	share(0, 200)
 	if serviceList(t, own).Outgoing[0].ID == alias {
 		t.Fatal("重新分享沿用旧标识")
+	}
+}
+
+// 两个身份同时下载同一个服务，只能获得一份额度。授权到期应在页面刷新之前关闭事件流。
+func TestUnifiedQuotaAndExpiryHTTP(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	_, owner := portalClient(t, s, "1001", t.TempDir())
+	_, guest := portalClient(t, s, "1002", t.TempDir())
+	closed := make(chan struct{})
+	payload := bytes.Repeat([]byte("q"), 32768)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/events" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: ok\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(closed)
+			case <-time.After(6 * time.Second):
+			}
+			return
+		}
+		w.Write(payload)
+	}))
+	defer app.Close()
+	changePort(t, s, "1001", fmt.Sprintf(`{"Action":"add","Port":%d}`, app.Listener.Addr().(*net.TCPAddr).Port), 200)
+	origin := serviceList(t, owner).Forwards[0]
+	st := ruleChange(t, owner, origin.ID, `"Rate":64`, 200)
+	shareAction(t, s, "1001", "share", origin.ID, "#1002", 200)
+	alias := serviceList(t, guest).Forwards[0]
+	done := make(chan error, 2)
+	client := http.Client{Timeout: 7 * time.Second}
+	start := time.Now()
+	for _, url := range []string{origin.URL, alias.URL} {
+		go func() {
+			res, e := client.Get(url + "/data")
+			if e == nil {
+				defer res.Body.Close()
+				var data []byte
+				data, e = io.ReadAll(res.Body)
+				if !bytes.Equal(data, payload) {
+					e = fmt.Errorf("内容长度异常 %d", len(data))
+				}
+			}
+			done <- e
+		}()
+	}
+	for range 2 {
+		must(t, <-done)
+	}
+	elapsed := time.Since(start)
+	if elapsed < 900*time.Millisecond || serviceList(t, owner).Forwards[0].Info.Usage.Sent != 65536 {
+		t.Fatal("分享没有共用限速和计量")
+	}
+	t.Logf("64 KiB/s 额度，两账号合计 64 KiB 耗时 %s", elapsed)
+	shareAction(t, s, "1001", "revoke", alias.ID, "", 200)
+	operate(t, owner, fmt.Sprintf(`{"Action":"share","ID":%q,"Generation":%d,"Target":"#1002","TTL":3}`, origin.ID, st.Generation), 200)
+	current := serviceList(t, guest).Forwards[0]
+	resp, e := client.Get(current.URL + "/events")
+	must(t, e)
+	defer resp.Body.Close()
+	buf := make([]byte, len("data: ok\n\n"))
+	_, e = io.ReadFull(resp.Body, buf)
+	must(t, e)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("授权到期未中断事件流")
+	}
+	r, e := client.Get(current.URL + "/data")
+	must(t, e)
+	r.Body.Close()
+	if r.StatusCode != 503 {
+		t.Fatal("授权到期后原地址仍可读")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"fngitlink/internal/link"
 )
@@ -91,6 +92,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			}
 			view := g.sharedView(uid)
 			info.Username = view.Username
+			info.Inactive = view.Inactive
 			info.Outgoing = view.Outgoing
 			info.Services = append(info.Services, view.Received...)
 			for _, p := range g.ports[uid] {
@@ -249,6 +251,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			defer g.locks.take("ports/"+uid, true, false)()
 		}
 		g.mu.Lock()
+		if path == "/forward-delete" && (g.localByID(uid, id) != nil || g.forwards[key].owner != nil && g.forwards[key].owner != s) {
+			g.mu.Unlock()
+			http.Error(w, "只能移除本机发布的端口", 403)
+			return
+		}
 		if path == "/forward-delete" && !g.forgetGrants(uid, id, false) {
 			g.mu.Unlock()
 			http.Error(w, "未能撤销分享", 500)
@@ -258,6 +265,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			delete(g.meters, key)
 		}
 		if g.forwards[key].owner == s {
+			if m := g.meters[key]; m != nil {
+				m.peer = nil
+				m.reach = ""
+				m.checked = time.Time{}
+			}
 			delete(g.forwards, key)
 		}
 		g.mu.Unlock()

@@ -54,6 +54,7 @@ type forwarding struct {
 	username              string
 	rules                 bool
 	outgoing              []link.Permission
+	inactive              []link.Listing
 	bindings              map[string]*binding
 	storage, profile, uid string
 	saved                 []savedForward
@@ -202,7 +203,7 @@ func (c *Client) directory(ctx context.Context, s *link.Socket) (link.Directory,
 		return info, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > 2*link.MaxForwards || len(info.Outgoing) > link.MaxForwards {
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > 2*link.MaxForwards || len(info.Inactive) > link.MaxForwards || len(info.Outgoing) > link.MaxForwards {
 		return info, os.ErrInvalid
 	}
 	for _, d := range info.Devices {
@@ -260,10 +261,31 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 	c.fwd.remote = info.Services
 	c.fwd.username = info.Username
 	c.fwd.outgoing = info.Outgoing
+	c.fwd.inactive = info.Inactive
 	c.fwd.devices = info.Devices
 	c.fwd.warning = ""
 	if c.fwd.prefsError {
 		c.fwd.warning = "设备偏好不可读，已暂停自动监测并保留原文件。"
+	}
+	if c.unified && info.Rules {
+		// 同步本机名称缓存，暂停或重连时也显示上次的名称，原端口和标识保持不变。
+		var updated []savedForward
+		for i, entry := range c.fwd.saved {
+			if c.fwd.live[entry.ID] == nil {
+				continue
+			}
+			for _, v := range info.Services {
+				if v.ID == entry.ID && !v.NAS && v.SharedBy == "" && v.Name != entry.Name {
+					if updated == nil {
+						updated = slices.Clone(c.fwd.saved)
+					}
+					updated[i].Name = v.Name
+				}
+			}
+		}
+		if updated != nil && c.saveConfig(updated) != nil {
+			c.fwd.warning = "名称已在飞牛更新，本机名称缓存写入失败。"
+		}
 	}
 	for _, entry := range c.fwd.saved {
 		if entry.Enabled && c.fwd.live[entry.ID] == nil {
@@ -426,6 +448,9 @@ func (c *Client) forwardStatus(st *Status) {
 	st.Username = c.fwd.username
 	st.AccountID = c.fwd.uid
 	st.Outgoing = c.fwd.outgoing
+	if st.Rules {
+		st.Inactive = c.fwd.inactive
+	}
 	st.Forwards = []Forward{}
 	st.Ready = c.fwd.profile != "" && st.Online
 	seen := map[string]bool{}

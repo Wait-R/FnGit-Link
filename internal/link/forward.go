@@ -64,6 +64,7 @@ type Directory struct {
 	Outgoing     []Permission
 	UID, Profile string
 	Services     []Listing
+	Inactive     []Listing `json:",omitempty"`
 	Devices      []Device
 }
 

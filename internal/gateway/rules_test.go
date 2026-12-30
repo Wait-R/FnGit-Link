@@ -2,11 +2,13 @@ package gateway
 
 import (
 	"context"
-	"fngitlink/internal/link"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"fngitlink/internal/link"
 )
 
 func TestUnifiedRuleRestart(t *testing.T) {
@@ -87,5 +89,49 @@ func TestUnifiedIndependentTraffic(t *testing.T) {
 	}
 	if time.Since(start) < 900*time.Millisecond || a.Snapshot().Sent != 32768 || b.Snapshot().Sent != 16384 {
 		t.Fatal("多路访问未共享额度或计数不符")
+	}
+}
+
+func TestUnifiedCheckQueue(t *testing.T) {
+	g := NewUnified(t.TempDir(), "#1000")
+	for i := 0; i < 9; i++ {
+		app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "HEAD" || r.URL.Path != "/" {
+				t.Error("检查请求范围异常")
+			}
+			time.Sleep(30 * time.Millisecond)
+			w.WriteHeader(403)
+		}))
+		port := app.Listener.Addr().(*net.TCPAddr).Port
+		if i == 8 {
+			app.Close()
+		} else {
+			defer app.Close()
+		}
+		if code, _ := g.updatePort("1000", portInput{Action: "add", Port: port}); code != 0 {
+			t.Fatal(code)
+		}
+	}
+	g.mu.Lock()
+	g.checkVisible("1000")
+	g.mu.Unlock()
+	until := time.Now().Add(4 * time.Second)
+	for {
+		g.mu.Lock()
+		ready := 0
+		for i, p := range g.ports["1000"] {
+			state := g.meter("1000", p.ID).info().Reach
+			if i < 8 && state == "HTTP 403" || i == 8 && state == "down" {
+				ready++
+			}
+		}
+		g.mu.Unlock()
+		if ready == 9 {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatalf("队列只完成 %d 项", ready)
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
 }

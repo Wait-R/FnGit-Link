@@ -165,14 +165,27 @@ func (g *Gateway) scheduleCheck(uid, id string, p *localPort, s *link.Socket) {
 	if m.checking || time.Since(m.checked) < 30*time.Second {
 		return
 	}
-	select {
-	case g.checks <- struct{}{}:
-	default:
-		return
-	}
 	m.checking = true
 	go func() {
+		// 限制正在连接的检查数。让排在后面的规则也能轮到，避免只检查列表前六条。
+		select {
+		case g.checks <- struct{}{}:
+		case <-time.After(25 * time.Second):
+			g.mu.Lock()
+			m.checking = false
+			g.mu.Unlock()
+			return
+		}
 		defer func() { <-g.checks }()
+		g.mu.Lock()
+		stale := m.peer != s || m.local != p || g.localByID(uid, id) != p || g.forwards[uid+"/"+id].owner != s
+		if stale {
+			m.checking = false
+		}
+		g.mu.Unlock()
+		if stale {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		result := "unknown"

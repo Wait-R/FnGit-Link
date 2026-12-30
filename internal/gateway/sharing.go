@@ -137,6 +137,7 @@ type accessView struct {
 	Username, UID string
 	Outgoing      []link.Permission
 	Received      []link.Listing
+	Inactive      []link.Listing `json:",omitempty"`
 }
 
 func (p *permissions) find(value string) string {
@@ -341,17 +342,30 @@ func (g *Gateway) sharedView(uid string) accessView {
 		if _, _, ok := g.sharedRoute(uid, id); !ok {
 			continue
 		}
+		item := link.Listing{ID: id, Name: v.Name, NAS: v.NAS, TCP: v.TCP, SharedBy: p.People[v.From].Name, Info: g.recipientInfo(uid, id, v)}
+		unavailable := ""
 		if v.NAS {
 			port := g.localByID(v.From, v.Source)
-			if port == nil || !port.Enabled || port.TCP != v.TCP {
+			if port == nil || port.TCP != v.TCP {
 				continue
 			}
+			if !port.Enabled {
+				unavailable = "paused"
+			}
 		} else if x := g.forwards[v.From+"/"+v.Source]; x.owner == nil || x.owner.IsClosed() || x.service.TCP != v.TCP {
+			unavailable = "offline"
+		}
+		// 只给仍获授权的接收者显示占位状态，不进入可访问目录或自动恢复映射。
+		if unavailable != "" {
+			item.Info.Reach = unavailable
+			item.Info.Checked = 0
+			view.Inactive = append(view.Inactive, item)
 			continue
 		}
-		view.Received = append(view.Received, link.Listing{ID: id, Name: v.Name, NAS: v.NAS, TCP: v.TCP, SharedBy: p.People[v.From].Name, Info: g.recipientInfo(uid, id, v)})
+		view.Received = append(view.Received, item)
 	}
 	slices.SortFunc(view.Outgoing, func(a, b link.Permission) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(view.Inactive, func(a, b link.Listing) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(view.Received, func(a, b link.Listing) int { return strings.Compare(a.ID, b.ID) })
 	return view
 }

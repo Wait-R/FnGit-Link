@@ -298,6 +298,10 @@ func (g *Gateway) updatePort(uid string, in portInput) (int, string) {
 	g.ports[uid] = next
 	if old != nil && g.localByID(uid, old.ID) != old {
 		old.cancel()
+		if m := g.meters[uid+"/"+old.ID]; m != nil {
+			m.local = nil
+			m.checked = time.Time{}
+		}
 	}
 	if in.Action == "remove" && old != nil {
 		delete(g.meters, uid+"/"+old.ID)
