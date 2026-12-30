@@ -11,6 +11,12 @@
 - `internal/link/tcp.go` 仅在已登录的多路连接内传输二进制，通过空帧保留 TCP 半关闭。提供端只拨本机预设端口，访问端只监听 `127.0.0.1`。每条映射最多 64 个同时连接。`internal/client/bindings.go` 用网关端口、账号和飞牛配置标识分开保存映射，掉线后释放监听，重连时恢复。HTTP 大响应的限速不覆盖原始 TCP 与 WebSocket。
 - 网页仍用独立域名、同服务跳转及 Cookie。HTTP 备用通道核对账号与权限变化。在途轮询取消时清理会话，不重放不确定是否已收到的数据。切换账号先断开旧连接。安装包不提供任意目标主机输入。
 
+## 界面与启动
+
+飞牛 `internal/gateway/portal.*` 采用网页和 TCP 两种类型，支持 Docker 映射预览与按收件人撤销。Windows 独立版在加载时用 `desktop/Ports.xaml` 和 `desktop/Ports.cs` 替换原转发页，不显示模型检测、监测或旧的 Git 入口。两端都用服务器授权结果检查实际访问。端口暂停、分享撤销和共享的第三方服务权限是三件不同的事。
+
+Windows 使用独立的 `%LOCALAPPDATA%\FnGateway` 目录。首次成功登录按当前 Windows 用户设置静默自启动，显式关闭后保留选择。自检用临时配置和模拟启动项，设置 `FNGIT_RENDER_TEST=1` 可导出界面预览。fnOS 使用应用中心生命周期和 `cmd/main`，未添加系统级启动脚本。真实重启仍待验证。
+
 ## 构建与验证
 
 在 Windows x64 上准备 go.mod 指定的 Go、Node.js、.NET Framework 4.x 编译器、PowerShell 7.3 或更新版本、WebView2 Runtime、WebView2 SDK 1.0.2903.40、fnpack 与 Python 3。将 `FNGIT_WEBVIEW_SDK` 指向 SDK 解压目录。fnpack 可置于 PATH 或通过 `-Fnpack` 指定。竞态检测需要可用的 C 编译器。

@@ -37,7 +37,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	binary := "FnGit-Link.exe"
 	if unified {
 		binary = "FnGateway.exe"
-		g = gateway.NewUnified(root)
+		g = gateway.NewUnified(root, "#1000")
 	} else {
 		g = gateway.New(root)
 	}
@@ -84,16 +84,36 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	var complete atomic.Bool
 	var upgrades atomic.Int32
 	var page string
+	var bindPort int
 	if unified {
-		must(t, g.LoadHelpers(filepath.Dir(exe), "0.1.0"))
+		must(t, g.LoadHelpers(filepath.Dir(exe), "0.2.0"))
+		// 在与管理页不同的端口上回显任意二进制，供真实 Windows 进程做映射和重连测试。
+		echo, err := net.Listen("tcp4", "127.0.0.1:0")
+		must(t, err)
+		defer echo.Close()
+		go func() {
+			for {
+				conn, err := echo.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) { defer c.Close(); io.Copy(c, c) }(conn)
+			}
+		}()
+		bindPort = freePort(t)
+		user := httptest.NewRequest("GET", link.GatewayBase+"/v1/session", nil)
+		user.Header.Set("X-Trim-Userid", "1002")
+		user.Header.Set("X-Trim-Username", "同事")
+		g.ServeHTTP(httptest.NewRecorder(), user)
 		fixture, err := os.ReadFile("testdata/portal.html")
 		must(t, err)
-		page = strings.ReplaceAll(string(fixture), "__PORT__", strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port))
+		page = strings.NewReplacer("__PORT__", strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port), "__TCP__", strconv.Itoa(echo.Addr().(*net.TCPAddr).Port)).Replace(string(fixture))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Trim-Userid", "1000")
 		if unified {
 			r.Header.Set("X-Trim-Isadmin", "true")
+			r.Header.Set("X-Trim-Username", "工作账号")
 			// 第二次配对拒绝升级，确认真实桌面端能回退到同一账号的 HTTP 通道。
 			if r.URL.Path == link.GatewayBase+"/link" && upgrades.Add(1) > 1 {
 				http.Error(w, "模拟不支持升级的反向代理", 502)
@@ -155,6 +175,9 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-selftest", "-port", strconv.Itoa(freePort(t)))
 	cmd.Env = append(os.Environ(), "FNGIT_TEST_PORT="+strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port), "FNGIT_TEST_TASKS=1", "FNGIT_TEST_MODEL="+strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port))
+	if unified {
+		cmd.Env = append(cmd.Env, "FNGATEWAY_TEST_BIND="+strconv.Itoa(bindPort))
+	}
 	cmd.WaitDelay = 3 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -164,7 +187,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 		if !complete.Load() {
 			t.Fatal("配置页未完成测试")
 		}
-		t.Log("独立版 WebView2 登录、飞牛管理页操作、网页代理、设备与模型检测、暂停和重连通过")
+		t.Log("独立版 WebView2 登录、飞牛管理页操作、网页代理、设备命名、分享撤销、TCP 映射及 HTTP 备用通道恢复通过")
 		return
 	}
 	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测、断线重连与链接恢复自检通过")

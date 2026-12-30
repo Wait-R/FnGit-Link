@@ -12,7 +12,9 @@ namespace FnGit {
  }
  public class Forward {
   public string ID, Name, Target, URL, WebURL;
-  public bool NAS;
+  public bool NAS,TCP,Bound;
+  public int MappedPort;
+  public string SharedBy;
   public bool Enabled, Local, Online;
   public long Requests,Active;
   public string Device,Health;
@@ -57,6 +59,7 @@ namespace FnGit {
    b.Click+=(s,e)=>action();return b;
   }
   void RenderForwards(Reply s){
+   if(Program.Unified){RenderPorts(s);return;}
    if(!s.Online||s.Generation!=probeGeneration||!Array.Exists(s.Forwards??new Forward[0],f=>f.Online&&f.ID==probeId))probeId=null;
    ShowDevices(s);
    B("AddForward").IsEnabled=s.Online&&s.Ready;

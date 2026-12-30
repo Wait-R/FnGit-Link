@@ -17,13 +17,15 @@ async function run(){
   throw Error(step)
  }
  const publish=async()=>{
-  find('#port').value='__PORT__'
-  find('#name').value='飞牛网页测试'
+  find('#port').value='__PORT__:80'
+  find('#port').dispatchEvent(new Event('input'))
+  if(!find('#hint').textContent.includes('127.0.0.1:__PORT__'))throw Error('映射未采用宿主端口')
+  find('#name').value='个人网站'
   find('#create').click()
-  await wait(()=>find('#modal[open]') && doc.querySelectorAll('#body input').length===3,'链接弹窗')
-  const [web,api,model]=Array.from(doc.querySelectorAll('#body input'),v=>v.value)
+  await wait(()=>find('#modal[open]') && doc.querySelectorAll('#body input').length===2,'链接弹窗')
+  const [web,api]=Array.from(doc.querySelectorAll('#body input'),v=>v.value)
   const id=api.split('/').pop()
-  if(!/^[A-Z2-7]{26}$/.test(id)||web!=='http://'+id.toLowerCase()+'.localhost:19560/'||model!==api+'/v1')throw Error('地址不对应')
+  if(!/^[A-Z2-7]{26}$/.test(id)||web!=='http://'+id.toLowerCase()+'.localhost:19560/')throw Error('地址不对应')
   find('#close').click()
   return api
  }
@@ -31,29 +33,42 @@ async function run(){
  find('#bandwidth').click()
  find('#presetRate').click()
  find('#saveRate').click()
- await wait(()=>!find('#modal').open && find('#bandwidth').textContent.includes('160 KiB/s'),'共享限速')
+ await wait(()=>!find('#modal').open && find('#bandwidth').title.includes('160 KiB/s'),'共享限速')
  find('#guide').click()
  await wait(()=>find('#body a[download]') && /[0-9a-f]{64}/.test(find('#body').innerText),'客户端下载')
  find('#close').click()
  const first=await publish()
- press('检测')
- await wait(()=>find('.result')?.innerText.includes('HTTP 204'),'检测端口')
+ press('分享')
+ find('#recipient').value='同事'
+ press('确认分享')
+ await wait(()=>!find('#modal').open && find('[data-tab=sent] span').textContent==='1','分享给其他账号')
+ find('[data-tab=sent]').click()
+ press('撤销分享')
+ press('确认撤销')
+ await wait(()=>!find('.row'),'撤销失败')
+ find('[data-tab=mine]').click()
  press('暂停')
  await wait(()=>find('.pill')?.textContent==='已暂停','暂停端口')
  press('恢复')
  await wait(()=>find('.pill')?.textContent==='已发布','恢复端口')
- press('复制链接')
+ press('查看地址')
  if(doc.querySelectorAll('#body input')[1].value!==first)throw Error('地址变化')
  find('#close').click()
- press('移除')
+ find('.more').click()
  press('确认移除')
  await wait(()=>!find('.row'),'移除端口')
  if(await publish()===first)throw Error('复用了已撤销的标识')
- find('[data-tab=pc]').click()
- if(!find('#empty')||find('.row'))throw Error('筛选电脑')
- find('[data-tab=all]').click()
- press('检测')
- await wait(()=>find('.result')?.innerText.includes('HTTP 204'),'恢复筛选')
+ find('[data-tab=received]').click()
+ if(find('#empty').hidden||find('.row'))throw Error('筛选分享')
+ find('[data-tab=mine]').click()
+ find('#type').value='tcp'
+ find('#port').value='__TCP__'
+ find('#name').value='开发数据库'
+ find('#create').click()
+ await wait(()=>find('#modal').open&&doc.querySelectorAll('.row').length===2,'添加 TCP')
+ find('#close').click()
+ await wait(()=>find('#toast').hidden,'提示自动关闭')
+ if(doc.body.innerText.includes('检测模型')||doc.body.innerText.includes('OpenAI'))throw Error('遗留入口')
 }
 const finish=result=>fetch('/test-done',{method:'POST',body:result})
 frame.addEventListener('load',()=>run().then(()=>finish('OK'),e=>finish(e.message)))

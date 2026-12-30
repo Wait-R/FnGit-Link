@@ -438,6 +438,24 @@ namespace FnGit {
     throw new Exception("网页资源或实时连接失败");
    }finally{preview.Close();}
   }
+  async Task TestTCP(bool create){
+   int local;
+   if(!Int32.TryParse(Environment.GetEnvironmentVariable("FNGATEWAY_TEST_BIND"),out local)||local<1024||local>65535)throw new Exception("缺少 TCP 测试端口");
+   var tcp=Array.Find(state.Forwards,f=>f.NAS&&f.TCP);
+   if(create)Render(await Api(new{action="map-port",ID=tcp.ID,Port=local,Generation=state.Generation}));
+   tcp=Array.Find(state.Forwards,f=>f.NAS&&f.TCP);
+   if(!tcp.Bound||tcp.MappedPort!=local)throw new Exception("映射未恢复");
+   await Task.Run(()=>{
+    using(var client=new System.Net.Sockets.TcpClient("127.0.0.1",local)){
+     client.ReceiveTimeout=8000;client.SendTimeout=8000;
+     var sample=new byte[]{0,1,2,255,128,61,60,0};
+     using(var stream=client.GetStream()){
+      stream.Write(sample,0,sample.Length);
+      foreach(byte item in sample)if(stream.ReadByte()!=item)throw new Exception("TCP 回显异常");
+     }
+    }
+   });
+  }
   async Task TestFixture(){
    int fixture;
    if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;
@@ -490,30 +508,40 @@ namespace FnGit {
     if(!state.Ready)throw new Exception("forwarding unavailable");
     int testPort;
     bool testProbe=int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_MODEL"),out testPort)&&testPort>=1024&&testPort<=65535&&testPort!=port;
-    Render(await Api(new{action="forward-add",target="http://127.0.0.1："+(testProbe?testPort:1234)+"/v1",name="LM Studio"}));
-    Render(await Api(new{action="forward-add",target="8080",name="HTTP 服务"}));
-    int expected=Program.Unified?3:2;
+    Render(await Api(new{action="forward-add",target="http://127.0.0.1："+(testProbe?testPort:1234)+"/v1",name=Program.Unified?"项目看板":"LM Studio"}));
+    Render(await Api(new{action="forward-add",target=Program.Unified?"8080:80":"8080",name="本地文档"}));
+    int expected=Program.Unified?4:2;
     if(state.Forwards.Length!=expected||!state.Forwards[0].Online)throw new Exception("forward list failed");
     Render(await Api(new{action="forward-toggle",id=state.Forwards[1].ID,enabled=false}));
     Select("Map");
     if(Program.Unified&&testProbe){
-     if(!state.Forwards[2].NAS||!ValidWebsite(state.Forwards[2])||!ValidWebsite(state.Forwards[0])||B("GitNav").Visibility!=Visibility.Collapsed||B("TasksNav").Visibility!=Visibility.Collapsed)throw new Exception("独立网关入口异常");
+     var website=Array.Find(state.Forwards,f=>f.NAS&&!f.TCP);
+     var tcp=Array.Find(state.Forwards,f=>f.NAS&&f.TCP);
+     if(website==null||tcp==null||!ValidWebsite(website)||!ValidWebsite(state.Forwards[0])||B("GitNav").Visibility!=Visibility.Collapsed||B("TasksNav").Visibility!=Visibility.Collapsed)throw new Exception("独立网关入口异常");
      if(state.Devices[0].Transport!="ws")throw new Exception("没有使用首选通道");
      await TestWebsite(state.Forwards[0]);
-     await TestWebsite(state.Forwards[2]);
+     await TestWebsite(website);
+     await TestTCP(true);
     }
     if(testProbe){
      Render(await Api(new{action="device-name",Name="工作站",Generation=state.Generation}));
      if(state.Devices.Length!=1||state.Devices[0].Name!="工作站"||state.Devices[0].Services!=1)throw new Exception("设备列表异常");
-     Render(await Api(new{action="forward-watch",Generation=state.Generation,ID=state.Forwards[0].ID,Enabled=true}));
-     for(int i=0;i<40&&!(state.Forwards[0].Health??"").Contains("HTTP 204");i++){
-      await Task.Delay(100);Render(await Api(new{action="status"}));
+     if(Program.Unified){
+      Render(await Api(new{action="share",ID=state.Forwards[0].ID,Target="#1002",Generation=state.Generation}));
+      if(state.Outgoing.Length!=1)throw new Exception("桌面分享失败");
+      Render(await Api(new{action="revoke",ID=state.Outgoing[0].ID,Generation=state.Generation}));
+      if(state.Outgoing.Length!=0)throw new Exception("桌面撤销失败");
+     }else{
+      Render(await Api(new{action="forward-watch",Generation=state.Generation,ID=state.Forwards[0].ID,Enabled=true}));
+      for(int i=0;i<40&&!(state.Forwards[0].Health??"").Contains("HTTP 204");i++){
+       await Task.Delay(100);Render(await Api(new{action="status"}));
+      }
+      if(!(state.Forwards[0].Health??"").Contains("HTTP 204"))throw new Exception("自动检测异常");
+      await CheckService(state.Forwards[0],false);
+      if(!probeReport.Contains("HTTP 204"))throw new Exception("HTTP 检测异常");
+      await CheckService(state.Forwards[0],true);
+      if(!probeReport.Contains("共 1 项")||probeReport.Contains("fixture"))throw new Exception("模型检测异常");
      }
-     if(!(state.Forwards[0].Health??"").Contains("HTTP 204"))throw new Exception("自动检测异常");
-     await CheckService(state.Forwards[0],false);
-     if(!probeReport.Contains("HTTP 204"))throw new Exception("HTTP 检测异常");
-     await CheckService(state.Forwards[0],true);
-     if(!probeReport.Contains("共 1 项")||probeReport.Contains("fixture"))throw new Exception("模型检测异常");
     }
     RenderPreview("Map");
     long old=state.Generation;
@@ -532,7 +560,8 @@ namespace FnGit {
      throw new Exception("重新连接后链接、计数或暂停状态异常");
     if(Program.Unified&&testProbe){
      if(state.Devices[0].Transport!="http")throw new Exception("未切换到 HTTP 备用通道");
-     await TestWebsite(state.Forwards[2]);
+     await TestWebsite(Array.Find(state.Forwards,f=>f.NAS&&!f.TCP));
+     await TestTCP(false);
     }
     Console.WriteLine("Forward list and pause verified.");
     Console.WriteLine(Program.Unified?"独立版 WebView2 配对和网页访问通过。":"Embedded WebView2 paired, catalog and real Git clone verified.");

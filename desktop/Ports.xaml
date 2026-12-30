@@ -1,0 +1,50 @@
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <StackPanel.Resources>
+  <Style x:Key="caption" TargetType="TextBlock"><Setter Property="Foreground" Value="#3A506D"/><Setter Property="FontSize" Value="13"/><Setter Property="Margin" Value="0,0,0,7"/></Style>
+  <Style x:Key="segment" TargetType="Button"><Setter Property="Padding" Value="12,6"/><Setter Property="FontSize" Value="13"/><Setter Property="MinHeight" Value="32"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </StackPanel.Resources>
+ <Border BorderBrush="#DFE6F2" BorderThickness="1" Background="#FFFFFF" CornerRadius="13" Padding="20,16,20,15" Margin="0,0,0,18">
+  <StackPanel>
+   <DockPanel>
+    <Button x:Name="ManagePorts" Content="管理飞牛端口  ↗" DockPanel.Dock="Right" Padding="10,3" MinHeight="30" Foreground="#2258CF" Background="#EEF4FF" BorderBrush="#EEF4FF" FontSize="13"/>
+    <TextBlock VerticalAlignment="Center" FontSize="17" FontWeight="SemiBold">转发本机端口</TextBlock>
+   </DockPanel>
+   <Grid Margin="0,15,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="119"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Margin="0,0,10,0">
+     <TextBlock Style="{StaticResource caption}">类型</TextBlock>
+     <ComboBox x:Name="Kind" SelectedIndex="0" Height="37" Padding="8,5" FontSize="13" VerticalContentAlignment="Center"><ComboBoxItem>网页 HTTP</ComboBoxItem><ComboBoxItem>TCP</ComboBoxItem></ComboBox>
+    </StackPanel>
+    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+     <TextBlock Style="{StaticResource caption}">本机端口</TextBlock>
+     <Grid>
+      <TextBox x:Name="Target" MaxLength="40" AutomationProperties.Name="电脑端口" FontFamily="Consolas" FontSize="15"/>
+      <TextBlock x:Name="ExamplePort" IsHitTestVisible="False" Foreground="#74859B" VerticalAlignment="Center" Margin="10,0" FontSize="13">如 8080</TextBlock>
+     </Grid>
+    </StackPanel>
+    <StackPanel Grid.Column="2" Margin="0,0,10,0">
+     <TextBlock Style="{StaticResource caption}">连接名称</TextBlock>
+     <Grid><TextBox x:Name="ServiceName" MaxLength="48" AutomationProperties.Name="连接名称"/><TextBlock x:Name="ExampleName" IsHitTestVisible="False" Foreground="#74859B" VerticalAlignment="Center" Margin="10,0" FontSize="13">选填</TextBlock></Grid>
+    </StackPanel>
+    <Button Grid.Column="3" x:Name="AddForward" VerticalAlignment="Bottom" MinHeight="37" Padding="13,6" Background="#235EEB" Foreground="White" BorderBrush="#235EEB" FontWeight="SemiBold">＋ 添加转发</Button>
+   </Grid>
+   <TextBlock x:Name="MapHint" Foreground="#5C7089" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12" LineHeight="19"/>
+  </StackPanel>
+ </Border>
+ <DockPanel Margin="0,0,0,12">
+  <Button x:Name="ReloadLinks" Content="刷新" DockPanel.Dock="Right" FontSize="13" MinHeight="32" Padding="12,3"/>
+  <WrapPanel>
+   <Button x:Name="Mine" Style="{StaticResource segment}"/>
+   <Button x:Name="Received" Style="{StaticResource segment}"/>
+   <Button x:Name="Sent" Style="{StaticResource segment}"/>
+   <Button x:Name="Mapped" Style="{StaticResource segment}"/>
+  </WrapPanel>
+ </DockPanel>
+ <TextBlock x:Name="ForwardWarning" TextWrapping="Wrap" Foreground="#9C5211" Margin="0,0,0,8"/>
+ <StackPanel x:Name="ForwardRows"/>
+ <DockPanel Margin="3,3,3,4">
+  <Button x:Name="AccountInfo" Content="账号与设备" FontSize="12" MinHeight="27" Padding="9,3" DockPanel.Dock="Right"/>
+  <TextBlock x:Name="AccountLabel" Foreground="#536983" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+ </DockPanel>
+</StackPanel>

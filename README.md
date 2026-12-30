@@ -1,12 +1,14 @@
-# Fn统一网关
+# Fn统一网关 0.2.0
 
-当前是独立开发分支 `fn-gateway`，面向 fnOS 和 Windows。原项目 [FnGit Link 位于 main](https://github.com/Wait-R/FnGit-Link/tree/main)，两款应用可以分开安装。此分支不升级旧应用、迁移仓库或启动 GitHub 同步。
+本分支是独立的 fnOS 和 Windows 端口转发应用。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 保留在 main，应用标识、数据和默认监听端口各自独立。
 
-在 fnOS 桌面打开 **Fn统一网关**，填写飞牛本机 HTTP 端口，点 **发布端口**。需要分享电脑服务时，在 Windows 版中发布。访问电脑登录同一飞牛账号后，可用固定链接打开网页、调用 API 或连接大模型。飞牛本机端口只允许同一管理员账号使用。
+- **网页**　在 fnOS 桌面窗口或 Windows 客户端填本机端口，另一台电脑登录同一飞牛账号后打开固定地址。支持 HTTP 和 WebSocket。可直接粘贴 Docker 映射，`8080:80` 采用宿主机端口 `8080`。
+- **TCP**　提供端发布指定 TCP 服务，访问端映射到空闲的回环端口，再用对应客户端连接。Windows 登录后可自动启动、重连并恢复映射。
+- **分享**　规则按创建账号隔离，逐条分享给另一飞牛用户，也可撤销。接收人只能使用，不能管理此规则。所有获准的用户都可以自行添加 NAS 上的同一个本机端口，因此需保留服务自身鉴权。
 
 [使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
 
-**本机构建**　使用 PowerShell 7.3 及以上运行 `./build-gateway.ps1`，从 `dist` 领取 `fngateway-0.1.0-x86.fpk` 和 `FnGateway.exe`。FPK 已内置同一次构建的 Windows 客户端。未签名包仅供本机核验与调试，不向仓库上传二进制。
+在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.2.0-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。未签名包仅供本机调试，二进制不入库。
 
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>

@@ -80,7 +80,8 @@ namespace FnGit {
   public string Warning;
   public Forward[] Forwards;
   public GatewayDevice[] Devices;
-  public string DeviceName;
+  public string DeviceName,Username,AccountID;
+  public Permission[] Outgoing;
   public int Port,Rate;
   public long Requests,Generation;
   public Repo[] repositories;
@@ -116,12 +117,26 @@ namespace FnGit {
     else key.SetValue(AutoName,value,Microsoft.Win32.RegistryValueKind.String);
    }
   }
+  string StartupChoice{get{return Path.Combine(Program.Home,AutoName+".startup");}}
+  void EnableFirstLaunch(){
+   if(!Program.Unified||File.Exists(StartupChoice))return;
+   try{
+    string previous=GetLaunch();
+    bool quiet=String.IsNullOrEmpty(previous)||previous.EndsWith(" -tray",StringComparison.Ordinal);
+    SetLaunch(AutoCommand(quiet));
+    File.WriteAllText(StartupChoice,"configured");
+    StartupOptions(false);
+   }catch(Exception){Label("Message").Text="开机启动未设置成功，请在偏好设置中检查。";}
+  }
   void StartupOptions(bool save){
    if(updating)return;
    updating=true;
    var toggle=Find<CheckBox>("AutoStart");var mode=Find<ComboBox>("StartMode");
    try{
-    if(save)SetLaunch(toggle.IsChecked==true?AutoCommand(mode.SelectedIndex==1):null);
+    if(save){
+     if(Program.Unified)File.WriteAllText(StartupChoice,"configured");
+     SetLaunch(toggle.IsChecked==true?AutoCommand(mode.SelectedIndex==1):null);
+    }
     string cmd=GetLaunch();
     toggle.IsChecked=!String.IsNullOrEmpty(cmd);
     mode.IsEnabled=toggle.IsChecked==true;
@@ -139,7 +154,7 @@ namespace FnGit {
   string entry="",device="";
   string profileFile{get{return Path.Combine(Program.Home,"autoconnect.txt");}}
   string catalogUser="",lastDir="";
-  T Find<T>(string name) where T:FrameworkElement{return (T)main.FindName(name);}
+  T Find<T>(string name) where T:FrameworkElement{return (T)((portView==null?null:portView.FindName(name))??main.FindName(name));}
   Button B(string n){return Find<Button>(n);}
   TextBox Box(string n){return Find<TextBox>(n);}
   TextBlock Label(string n){return Find<TextBlock>(n);}
@@ -170,7 +185,7 @@ namespace FnGit {
    foreach(string item in new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
     Visible(item+"Page",item==k);B(item+"Nav").Background=Color(k==item?"#EAF1FF":"#FFFFFF");B(item+"Nav").Foreground=Color(k==item?"#245BE4":"#495D77");
    }
-   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?(Program.Unified?"端口共享":"HTTP 转发"):k=="Diagnostics"?"连接诊断":"偏好设置";
+   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?(Program.Unified?"端口转发":"HTTP 转发"):k=="Diagnostics"?"连接诊断":"偏好设置";
    Label("Message").Text="";
   }
   void Render(Reply s){
@@ -183,7 +198,7 @@ namespace FnGit {
    if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
    Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+(Program.Unified?"  ·  只影响本机当前网关。":"  ·  本端口生效。全站限速请在飞牛端设置。");
    state=s;
-   Label("Status").Text=s.Online?"●   已连接  ·  "+new Uri(s.Origin).Authority:session!=null?"●   等待连接":"●   未连接";
+   Label("Status").Text=s.Online?"●   已连接  ·  "+(Program.Unified?(s.Username??"飞牛"):new Uri(s.Origin).Authority):session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
    Find<Border>("Badge").Background=Color(s.Online?"#D5F5E9":"#E5EAF1");
    if(tray!=null)tray.Text=s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
@@ -200,6 +215,7 @@ namespace FnGit {
    Visible("Connect",!s.Online&&session==null&&login==null);
    B("Disconnect").IsEnabled=B("Forget").IsEnabled=!cloning;
    if(changed&&s.Online&&!String.IsNullOrEmpty(entry)){
+    EnableFirstLaunch();
     try{File.WriteAllText(Path.Combine(Program.Home,"device.txt"),entry);File.WriteAllLines(profileFile,new[]{entry,s.Origin});}
     catch(IOException){Label("Message").Text="无法保存设备地址，下次需重新输入。";}
    }
@@ -249,7 +265,7 @@ namespace FnGit {
   async Task Poll(){
    try{
     var previous=state;
-    if(state.Online&&InForwards&&++refreshTicks%3==0)await RefreshLinks();
+    if(state.Online&&(InForwards||Program.Unified&&Array.Exists(state.Forwards??new Forward[0],v=>v.MappedPort>0))&&++refreshTicks%3==0)await RefreshLinks();
     else Render(await Api(new{action="status"}));
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)await ReadTasks();
     if(state.Online&&(previous.Generation!=state.Generation||!previous.Online)){
@@ -276,14 +292,14 @@ namespace FnGit {
    B("CopyReport").Click+=(s,e)=>Copy(Label("Report").Text);
    if(Program.Unified){
     Visible("GitNav",false);Visible("TasksNav",false);Visible("CheckMapping",false);
-    Visible("ManagePorts",true);Box("Target").Clear();
-    Label("MapCaption").Text="端口共享";
-    Label("DesktopVersion").Text="独立版   /   0.1.0";
+    Box("Target").Clear();
+    Label("MapCaption").Text="端口转发";
+    Label("DesktopVersion").Text="独立版   /   0.2.0";
     Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
     Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
-    Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和模型流优先。";
-    Find<ComboBox>("ServiceFilter").Items.Add(new ComboBoxItem{Content="飞牛本机"});
-    On("ManagePorts",async()=>{if(state.Online)manager=await Web(manager,state.Origin+Program.BasePath+"/","飞牛端口共享",false);});
+    Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和事件流优先。";
+
+    On("ManagePorts",async()=>{if(state.Online)manager=await Web(manager,state.Origin+Program.BasePath+"/","飞牛端口转发",false);});
    }else WireTasks();
    B("ConnectionNav").Click+=(s,e)=>Select("Connection");
    B("SettingsNav").Click+=(s,e)=>{Select("Settings");StartupOptions(false);};
@@ -299,7 +315,7 @@ namespace FnGit {
     Render(await Api(new{action="bandwidth",Rate=rate}));
     Label("Message").Text="本机大文件下载限速已更新。";
    });
-   WireForwards();
+   if(Program.Unified)WirePorts();else WireForwards();
    B("GitNav").Click+=async(s,e)=>{Select("Git");if(state.Online)await Guard(Catalog);};
    On("Refresh",Catalog);
    Box("RepoFilter").TextChanged+=(s,e)=>FilterCatalog();
@@ -345,6 +361,12 @@ namespace FnGit {
    StartEngine();
    using(var stream=new MemoryStream(Program.Resource("Main.xaml")))main=(Window)XamlReader.Load(stream);
    testing=check;
+   if(Program.Unified){
+    using(var stream=new MemoryStream(Program.Resource("Ports.xaml")))portView=(StackPanel)XamlReader.Load(stream);
+    var panel=Find<StackPanel>("MapPage");
+    panel.Children.Clear();panel.Children.Add(portView);
+    main.Width=980;main.Height=710;main.MinWidth=866;
+   }
    using(var stream=new MemoryStream(Program.Resource("brand.png"))){
     var icon=System.Windows.Media.Imaging.BitmapFrame.Create(stream,System.Windows.Media.Imaging.BitmapCreateOptions.None,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
     main.Icon=icon;Find<Image>("AppIcon").Source=icon;
@@ -370,11 +392,17 @@ namespace FnGit {
        Select(key);main.Measure(new Size(914,650));main.Arrange(new Rect(0,0,914,650));main.UpdateLayout();
        RenderPreview(key);
       }
+      if(Program.Unified){
+       EnableFirstLaunch();
+       if(testRun!=AutoCommand(true))throw new Exception("首次连接未默认为托盘启动");
+       Find<ComboBox>("StartMode").SelectedIndex=0;
+      }
       Find<CheckBox>("AutoStart").IsChecked=true;StartupOptions(true);
       if(testRun!=AutoCommand(false))throw new Exception("autostart show");
       Find<ComboBox>("StartMode").SelectedIndex=1;
       if(testRun!=AutoCommand(true))throw new Exception("autostart tray");
       Find<CheckBox>("AutoStart").IsChecked=false;StartupOptions(true);
+      EnableFirstLaunch();
       if(testRun!=null)throw new Exception("autostart disabled");
       await TestFixture();
       quitting=true;app.Shutdown(0);
@@ -387,7 +415,7 @@ namespace FnGit {
    tray.ContextMenu.MenuItems.Add("打开 Fn统一网关",(s,e)=>Show());
    if(!Program.Unified)tray.ContextMenu.MenuItems.Add("Git 仓库",async(s,e)=>{Show();Select("Git");if(state.Online)await Guard(Catalog);});
    if(!Program.Unified)tray.ContextMenu.MenuItems.Add("下载任务",async(s,e)=>{Show();Select("Tasks");await Guard(ReadTasks);});
-   tray.ContextMenu.MenuItems.Add(Program.Unified?"端口共享":"HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
+   tray.ContextMenu.MenuItems.Add(Program.Unified?"端口转发":"HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
    tray.ContextMenu.MenuItems.Add("退出助手",(s,e)=>Quit());
    if(File.Exists(profileFile)){
     var last=File.ReadAllLines(profileFile);

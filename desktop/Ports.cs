@@ -1,0 +1,198 @@
+using System;
+using System.Threading.Tasks;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Diagnostics;
+
+namespace FnGit {
+ public class Permission { public string ID,Source,Name,Recipient,User; }
+ internal partial class Desktop {
+  StackPanel portView;
+  string portTab="Mine";
+  static readonly string[] portTabs={"Mine","Received","Sent","Mapped"};
+
+  void PortPreview(){
+   var text=Box("Target").Text.Trim().Replace('：',':');
+   Visible("ExamplePort",text=="");
+   Visible("ExampleName",Box("ServiceName").Text=="");
+   var match=Regex.Match(text,@"^([0-9]{1,5})(?:\s*:\s*([0-9]{1,5}))?$");
+   string desc=Find<ComboBox>("Kind").SelectedIndex==1?"在访问电脑上选择一个空闲端口进行映射。":"访问电脑可直接打开网页。";
+   Label("MapHint").Text=text==""?"输入电脑上的端口，或粘贴 8080:80 这样的映射，使用左侧端口。":
+    match.Success?"将转发 127.0.0.1:"+match.Groups[1].Value+"。"+desc:"仅支持本机端口或本机回环地址。";
+  }
+  void WirePorts(){
+   B("MapNav").Click+=async(s,e)=>{Select("Map");if(state.Online)await Guard(RefreshLinks);};
+   On("ReloadLinks",RefreshLinks);
+   foreach(var name in portTabs){
+    string tab=name;
+    B(tab).Click+=(s,e)=>{portTab=tab;RenderPorts(state);};
+   }
+   Func<Task> add=async()=>{
+    if(!B("AddForward").IsEnabled)return;
+    var response=await Api(new{action="forward-add",target=Box("Target").Text,name=Box("ServiceName").Text,TCP=Find<ComboBox>("Kind").SelectedIndex==1});
+    portTab="Mine";Render(response);Box("Target").Clear();Box("ServiceName").Clear();
+    Label("Message").Text=String.IsNullOrEmpty(response.Warning)?"已保存，仅当前账号可用。点击「分享」可授权给其他账号。":response.Warning;
+   };
+   On("AddForward",add);
+   foreach(var field in new[]{"Target","ServiceName"}){
+    Box(field).TextChanged+=(s,e)=>PortPreview();
+    Box(field).KeyDown+=async(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;await Guard(add);}};
+   }
+   Find<ComboBox>("Kind").SelectionChanged+=(s,e)=>PortPreview();
+   B("AccountInfo").Click+=(s,e)=>{
+    if(!state.Ready)return;
+    long gen=state.Generation;
+    string list=String.Join("\n",Array.ConvertAll(state.Devices??new GatewayDevice[0],v=>v.Name+"  ·  "+v.Services+" 个端口"));
+    InputWindow("账号与设备","飞牛账号  "+state.Username+"     收件号  #"+state.AccountID+"\n可以让对方用账号名或收件号分享。\n\n"+list,"本机名称",state.DeviceName,"保存",async v=>Render(await Api(new{action="device-name",Generation=gen,Name=v})));
+   };
+   PortPreview();
+  }
+
+  void InputWindow(string title,string hint,string label,string value,string ok,Func<string,Task> submit){
+   var box=new StackPanel{Margin=new Thickness(24)};
+   var win=new Window{Owner=main,Title=title,Background=Color("#FFFFFF"),Width=435,MaxHeight=520,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=main.FontFamily,FontSize=14,Content=new ScrollViewer{Content=box,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+   box.Children.Add(new TextBlock{Text=hint,Foreground=Color("#4A6079"),TextWrapping=TextWrapping.Wrap,LineHeight=23});
+   box.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,18,0,7),FontWeight=FontWeights.SemiBold});
+   var input=new TextBox{Text=value??"",MaxLength=100,Style=(Style)main.FindResource(typeof(TextBox))};
+   box.Children.Add(input);
+   var error=new TextBlock{Foreground=Color("#B42837"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,7,0,12)};
+   box.Children.Add(error);
+   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+   var cancel=new Button{Content="取消",IsCancel=true,Style=(Style)main.FindResource(typeof(Button))};
+   var save=new Button{Content=ok,Style=(Style)main.FindResource("action"),Margin=new Thickness(10,0,0,0),IsDefault=true};
+   actions.Children.Add(cancel);actions.Children.Add(save);box.Children.Add(actions);
+   save.Click+=async(s,e)=>{
+    save.IsEnabled=false;cancel.IsEnabled=false;
+    try{await submit(input.Text.Trim());if(win.IsVisible)win.DialogResult=true;}
+    catch(Exception ex){error.Text=ex.GetBaseException().Message;}
+    finally{save.IsEnabled=cancel.IsEnabled=true;}
+   };
+   win.Loaded+=(s,e)=>{input.Focus();input.SelectAll();};win.ShowDialog();
+  }
+
+  void SharePort(Forward item,long gen){
+   InputWindow("分享连接","分享「"+item.Name+"」后，对方可使用整个端口，但无法修改、删除或再次分享这条规则。请对方先打开一次网关。","对方的飞牛登录名或 #UID","","确认分享",async v=>{
+    if(v=="")throw new Exception("请填写接收账号。");
+    var result=await Api(new{action="share",ID=item.ID,Target=v,Generation=gen});
+    portTab="Sent";Render(result);
+   });
+  }
+  void MapPort(Forward item,long gen){
+   InputWindow("映射到这台电脑","选择一个空闲端口访问「"+item.Name+"」。例如填入 13000 后，使用对应客户端连接 127.0.0.1:13000。","访问电脑上的本机端口",item.MappedPort>0?item.MappedPort.ToString():"","保存映射",async v=>{
+    int n;if(!int.TryParse(v,out n)||n<1||n>65535)throw new Exception("请输入 1 至 65535 之间的端口。");
+    var reply=await Api(new{action="map-port",ID=item.ID,Port=n,Generation=gen});
+    portTab="Mapped";Render(reply);
+    Label("Message").Text="已在本机监听 127.0.0.1:"+n;
+   });
+  }
+  Button PortAction(string name,Action run,bool blue=false){
+   var btn=RowButton(name,run);
+   if(blue){btn.Background=Color("#EBF2FF");btn.Foreground=Color("#1D55CA");btn.BorderBrush=Color("#DBE8FF");}
+   return btn;
+  }
+  void Option(ContextMenu menu,string text,Action run){
+   var entry=new MenuItem{Header=text,Padding=new Thickness(8,5,8,5)};
+   entry.Click+=(s,e)=>run();menu.Items.Add(entry);
+  }
+  void Entry(Panel rows,string icon,string name,string detail,StackPanel ops,bool online){
+   var card=new DockPanel();
+   DockPanel.SetDock(ops,Dock.Right);card.Children.Add(ops);
+   var mark=new Border{CornerRadius=new CornerRadius(10),Background=Color(online?"#EEF4FF":"#EFF2F6"),Width=39,Height=39,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,13,0),
+    Child=new TextBlock{Text=icon,FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=19,Foreground=Color(online?"#235AD6":"#75859A"),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center}};
+   DockPanel.SetDock(mark,Dock.Left);card.Children.Add(mark);
+   var desc=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+   var top=new DockPanel();
+   top.Children.Add(new TextBlock{Text="●",Margin=new Thickness(0,0,6,0),FontSize=12,Foreground=Color(online?"#059477":"#97A4B5"),VerticalAlignment=VerticalAlignment.Center});
+   top.Children.Add(new TextBlock{Text=name,ToolTip=name,FontWeight=FontWeights.SemiBold,FontSize=15,TextTrimming=TextTrimming.CharacterEllipsis});
+   desc.Children.Add(top);
+   desc.Children.Add(new TextBlock{Text=detail,ToolTip=detail,FontSize=12,Margin=new Thickness(0,6,0,0),Foreground=Color("#586D88"),TextTrimming=TextTrimming.CharacterEllipsis});
+   card.Children.Add(desc);
+   rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=card,Padding=new Thickness(16,14,16,14),Margin=new Thickness(0,0,0,9)});
+  }
+  void RenderPorts(Reply s){
+   var outgoing=s.Outgoing??new Permission[0];
+   var rows=Find<StackPanel>("ForwardRows");
+   var all=s.Forwards??new Forward[0];
+   var mine=Array.FindAll(all,v=>String.IsNullOrEmpty(v.SharedBy)&&(v.Local||v.Online));
+   var received=Array.FindAll(all,v=>!String.IsNullOrEmpty(v.SharedBy));
+   var mapped=Array.FindAll(all,v=>v.MappedPort>0);
+   B("AddForward").IsEnabled=B("AccountInfo").IsEnabled=s.Ready;
+   B("ReloadLinks").IsEnabled=s.Online;
+   Label("ForwardWarning").Text=s.Warning??"";
+   Visible("ForwardWarning",!String.IsNullOrEmpty(s.Warning));
+   Label("AccountLabel").Text=!s.Online?"登录飞牛后可转发端口":(s.Devices??new GatewayDevice[0]).Length+" 台电脑已连接    ·    收件号 #"+s.AccountID;
+   var key=portTab+s.Generation+json.Serialize(all)+json.Serialize(outgoing)+s.Online;
+   if(key==forwardSnapshot)return;
+   forwardSnapshot=key;
+   rows.Children.Clear();
+   int i=0;
+   var labels=new[]{"我的连接  "+mine.Length,"分享给我  "+received.Length,"我分享的  "+outgoing.Length,"本机映射  "+mapped.Length};
+   foreach(var id in portTabs){
+    B(id).Content=labels[i++];
+    B(id).Background=Color(portTab==id?"#E1EBFF":"Transparent");
+    B(id).Foreground=Color(portTab==id?"#1C54CA":"#516682");
+   }
+   long gen=s.Generation;
+   if(portTab=="Sent"){
+    foreach(var permission in outgoing){
+     var record=permission;
+     var actions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+     var revoke=PortAction("撤销分享",async()=>{
+      if(MessageBox.Show(main,"停止向 "+record.Recipient+" 分享「"+record.Name+"」？正在使用的连接也会断开。","撤销分享",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+      await Guard(async()=>Render(await Api(new{action="revoke",ID=record.ID,Generation=gen})));
+     });
+     revoke.Foreground=Color("#AD2938");actions.Children.Add(revoke);
+     Entry(rows,"\uE72D",record.Name,"分享给 "+record.Recipient+"   ·   #"+record.User+"   ·   仅使用",actions,true);
+    }
+   }else foreach(var row in portTab=="Received"?received:portTab=="Mapped"?mapped:mine){
+    var item=row;
+    bool own=String.IsNullOrEmpty(item.SharedBy)&&portTab!="Mapped";
+    var ops=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+    var menu=new ContextMenu();
+    string source=item.Local?"本机  "+item.Target:item.NAS?"飞牛端口":String.IsNullOrEmpty(item.Device)?"其他电脑":item.Device;
+    string text=(item.TCP?"TCP":"HTTP")+"  ·  "+source;
+    if(!String.IsNullOrEmpty(item.SharedBy))text+="  ·  "+item.SharedBy+" 分享";
+    if(!item.Online)text+=item.Enabled?"  ·  离线":"  ·  已暂停";
+    if(item.TCP){
+     if(item.Local){
+      if(item.Enabled)text+="  ·  "+item.Active+" 个连接";
+     }else{
+      string endpoint="127.0.0.1:"+item.MappedPort;
+      if(item.MappedPort>0){
+       text="TCP  ·  "+endpoint+(item.Bound?"   ·   已映射":"   ·   未监听");
+       if(item.Bound)ops.Children.Add(PortAction("复制地址",()=>Copy(endpoint),true));
+       Option(menu,"解除映射",async()=>await Guard(async()=>Render(await Api(new{action="map-port",ID=item.ID,Port=0,Generation=gen}))));
+      }
+      if(item.Online)ops.Children.Add(PortAction(item.MappedPort>0?"更改端口":"映射端口",()=>MapPort(item,gen),!item.Bound));
+     }
+    }else if(ValidWebsite(item)){
+     if(item.Online)ops.Children.Add(PortAction("打开网页",()=>{
+      try{Process.Start(new ProcessStartInfo(item.WebURL){UseShellExecute=true});}
+      catch{Label("Message").Text="无法打开默认浏览器，请复制地址。";}
+     },true));
+     ops.Children.Add(PortAction("复制地址",()=>Copy(item.WebURL)));
+     Option(menu,"复制程序调用地址",()=>Copy(item.URL));
+    }
+    if(own&&item.Online)ops.Children.Add(PortAction("分享",()=>SharePort(item,gen)));
+    if(item.Local){
+     Option(menu,item.Enabled?"暂停转发":"恢复转发",async()=>await Guard(async()=>Render(await Api(new{action="forward-toggle",ID=item.ID,Enabled=!item.Enabled}))));
+     Option(menu,"移除连接",async()=>{
+      if(MessageBox.Show(main,"移除「"+item.Name+"」及它的分享？原地址将失效。","移除连接",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+      await Guard(async()=>Render(await Api(new{action="forward-delete",ID=item.ID})));
+     });
+    }
+    if(menu.Items.Count>0){
+     var more=PortAction("···",()=>menu.IsOpen=true);menu.PlacementTarget=more;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+     more.ToolTip="更多操作";ops.Children.Add(more);
+    }
+    Entry(rows,item.TCP?"\uE968":item.NAS?"\uE950":"\uE774",item.Name,text,ops,item.Online);
+   }
+   if(rows.Children.Count==0){
+    string desc=!s.Online?"请先连接飞牛。":portTab=="Mapped"?"在远端 TCP 连接上点「映射端口」，即可从本机访问。":portTab=="Received"?"暂无在线的分享。对方可使用你的收件号分享。":portTab=="Sent"?"在「我的连接」里选择要分享的端口。":"还没有连接。在上方添加本机端口，或点「管理飞牛端口」。";
+    rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=new TextBlock{Text=desc,Foreground=Color("#526887"),TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,22,0,22)}});
+   }
+  }
+ }
+}
