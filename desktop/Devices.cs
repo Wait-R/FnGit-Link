@@ -84,7 +84,9 @@ namespace FnGit {
       if(quitting||accepted||login!=w||host=="https://fnos.net")return;
       try{
        if(new Uri(core.Source).GetLeftPart(UriPartial.Authority)!=host)return;
-       await core.ExecuteScriptAsync(@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;fetch('/app/fngitlink/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)}).then(r=>r.ok?r.text():'').then(v=>{if(v==='FnGit Link ready')window.chrome.webview.postMessage('ready')}).catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()");
+       var script=@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;fetch('/app/fngitlink/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)}).then(r=>r.ok?r.text():'').then(v=>{if(v==='FnGit Link ready')window.chrome.webview.postMessage('ready')}).catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()";
+       if(Program.Unified)script=script.Replace("/app/fngitlink",Program.BasePath).Replace("FnGit Link ready","FnGateway ready");
+       await core.ExecuteScriptAsync(script);
       }catch(Exception){/* Navigation may have disposed the previous document. */}
      };
      core.WebMessageReceived+=(s,e)=>{
@@ -94,6 +96,10 @@ namespace FnGit {
       w.Dispatcher.BeginInvoke(new Action(async()=>{
        if(accepted||quitting||busy||login!=w||host!=final)return;
        accepted=true;probe.Stop();
+       if(testing&&Program.Unified&&state.Generation==0&&Environment.GetEnvironmentVariable("FNGIT_RENDER_TEST")=="1"&&new Uri(final).IsLoopback){
+        using(var png=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FnGateway-Portal.png")))
+         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+       }
        await Guard(async()=>await ConnectDevice(final));
        if(login==w&&!state.Online){accepted=false;probe.Start();}
       }));
@@ -151,7 +157,7 @@ namespace FnGit {
   }
   async Task ConnectDevice(string host){
    var response=await Api(new{action="connect",url=host});
-   if(response.Origin!=host||!response.Redirect.StartsWith(host+"/app/fngitlink/#pair=",StringComparison.Ordinal))throw new Exception("连接地址异常。");
+   if(response.Origin!=host||!response.Redirect.StartsWith(host+Program.BasePath+"/#pair=",StringComparison.Ordinal))throw new Exception("连接地址异常。");
    Exception failure=null;
    try{
     session=await Web(null,response.Redirect,"设备连接",true);
@@ -419,11 +425,24 @@ namespace FnGit {
   }
   // Optional desktop integration test, restricted to a disposable loopback fixture.
   // It never opens a user's stored NAS profile or accepts a remote host.
+  // 仅在隔离的本机测试环境中打开模拟网页，验证真实浏览器的虚拟主机、资源和实时连接。
+  async Task TestWebsite(Forward row){
+   if(!testing||!Program.Unified||!ValidWebsite(row))throw new Exception("网页地址异常");
+   var preview=await Web(null,row.WebURL,"网页测试",false);
+   try{
+    var core=((WebView2)preview.Content).CoreWebView2;
+    for(int i=0;i<80;i++){
+     await Task.Delay(100);
+     if(core.DocumentTitle=="passed")return;
+    }
+    throw new Exception("网页资源或实时连接失败");
+   }finally{preview.Close();}
+  }
   async Task TestFixture(){
    int fixture;
    if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;
    string url="http://127.0.0.1:"+fixture;
-   Box("Address").Text=url+"/app/fngitlink/";
+   Box("Address").Text=url+Program.BasePath+"/";
    await Connect();
    try{
     for(int i=0;i<90;++i){
@@ -432,37 +451,39 @@ namespace FnGit {
      if(s.Online){Render(s);break;}
     }
     if(!state.Online||state.Origin!=url)throw new Exception("loopback desktop pairing failed");
-    await Catalog();
-    if(catalogUser!="1000"||!Projects.Items.Contains("Orchid"))throw new Exception("catalog mismatch");
-    Projects.SelectedItem="Orchid";Select("Git");
-    Box("RepoFilter").Text="rchI";
-    if(Projects.Items.Count!=1||!B("ViewRepo").IsEnabled)throw new Exception("search failed");
-    Box("RepoFilter").Text="no-repository-by-this-name";
-    if(Projects.Items.Count!=0||B("Clone").IsEnabled||B("CopyRemote").IsEnabled)throw new Exception("no match failed");
-    Box("RepoFilter").Clear();Projects.SelectedItem="Orchid";await Catalog();
-    if((string)Projects.SelectedItem!="Orchid"||!B("CopyRemote").IsEnabled)throw new Exception("selection lost");
-    if(!Box("Command").Text.Contains("/git/1000/Orchid.git"))throw new Exception("incorrect command");
-    await CloneInto(Program.Home,"Orchid");
-    if(!File.Exists(Path.Combine(Program.Home,"Orchid","README.md")))throw new Exception("README missing");
-    Label("GitTip").Text="已完成测试克隆，README.md 校验通过。";Visible("Folder",false);
-    RenderPreview("Git");
-    await Diagnose(Path.Combine(Program.Home,"Orchid"));
-    string report=Label("Report").Text;
-    if(!report.Contains("WebSocket")||!report.Contains("已映射至当前助手")||report.Contains(url)||report.Contains("Orchid")||report.Contains(Program.Home))throw new Exception("通道或仓库诊断不符");
-    Select("Diagnostics");RenderPreview("Diagnostics");
-    if(Environment.GetEnvironmentVariable("FNGIT_TEST_TASKS")=="1"){
-     var list=await Api(new{action="release-files",Origin=url,Owner="1000",Name="Orchid"});
-     var items=new System.Collections.Generic.List<object>();
-     foreach(var file in list.Releases[0].Files)items.Add(new{File=file.Name,Digest=file.SHA256,Size=file.Size});
-     var dst=Directory.CreateDirectory(Path.Combine(Program.Home,"downloads"));
-     var tasks=await Api(new{action="task-add",Session=list.Session,Origin=url,Owner="1000",Name="Orchid",Tag="v1",Folder=dst.FullName,Items=items});
-     for(int i=0;i<80&&Array.Exists(tasks.Tasks,row=>row.State!="已完成");i++){
-      await Task.Delay(100);tasks=await Api(new{action="task-list"});
-     }
-     ShowTasks(tasks);Select("Tasks");
-     if(tasks.Tasks.Length!=2||SelectedTask==null||!B("ShowTask").IsEnabled)throw new Exception("任务列表不完整");
-     foreach(var row in tasks.Tasks){
-      if(row.State!="已完成"||File.ReadAllText(row.Path)!=row.File||row.Done!=row.Size)throw new Exception("下载或校验异常 "+row.Problem);
+    if(!Program.Unified){
+     await Catalog();
+     if(catalogUser!="1000"||!Projects.Items.Contains("Orchid"))throw new Exception("catalog mismatch");
+     Projects.SelectedItem="Orchid";Select("Git");
+     Box("RepoFilter").Text="rchI";
+     if(Projects.Items.Count!=1||!B("ViewRepo").IsEnabled)throw new Exception("search failed");
+     Box("RepoFilter").Text="no-repository-by-this-name";
+     if(Projects.Items.Count!=0||B("Clone").IsEnabled||B("CopyRemote").IsEnabled)throw new Exception("no match failed");
+     Box("RepoFilter").Clear();Projects.SelectedItem="Orchid";await Catalog();
+     if((string)Projects.SelectedItem!="Orchid"||!B("CopyRemote").IsEnabled)throw new Exception("selection lost");
+     if(!Box("Command").Text.Contains("/git/1000/Orchid.git"))throw new Exception("incorrect command");
+     await CloneInto(Program.Home,"Orchid");
+     if(!File.Exists(Path.Combine(Program.Home,"Orchid","README.md")))throw new Exception("README missing");
+     Label("GitTip").Text="已完成测试克隆，README.md 校验通过。";Visible("Folder",false);
+     RenderPreview("Git");
+     await Diagnose(Path.Combine(Program.Home,"Orchid"));
+     string report=Label("Report").Text;
+     if(!report.Contains("WebSocket")||!report.Contains("已映射至当前助手")||report.Contains(url)||report.Contains("Orchid")||report.Contains(Program.Home))throw new Exception("通道或仓库诊断不符");
+     Select("Diagnostics");RenderPreview("Diagnostics");
+     if(Environment.GetEnvironmentVariable("FNGIT_TEST_TASKS")=="1"){
+      var list=await Api(new{action="release-files",Origin=url,Owner="1000",Name="Orchid"});
+      var items=new System.Collections.Generic.List<object>();
+      foreach(var file in list.Releases[0].Files)items.Add(new{File=file.Name,Digest=file.SHA256,Size=file.Size});
+      var dst=Directory.CreateDirectory(Path.Combine(Program.Home,"downloads"));
+      var tasks=await Api(new{action="task-add",Session=list.Session,Origin=url,Owner="1000",Name="Orchid",Tag="v1",Folder=dst.FullName,Items=items});
+      for(int i=0;i<80&&Array.Exists(tasks.Tasks,row=>row.State!="已完成");i++){
+       await Task.Delay(100);tasks=await Api(new{action="task-list"});
+      }
+      ShowTasks(tasks);Select("Tasks");
+      if(tasks.Tasks.Length!=2||SelectedTask==null||!B("ShowTask").IsEnabled)throw new Exception("任务列表不完整");
+      foreach(var row in tasks.Tasks){
+       if(row.State!="已完成"||File.ReadAllText(row.Path)!=row.File||row.Done!=row.Size)throw new Exception("下载或校验异常 "+row.Problem);
+      }
      }
     }
     if(!IsEntry("https://fnos.net/test-device")||IsEntry("https://fnos.net.attacker.invalid/test-device")||IsEntry("https://fnos.net/test?x"))throw new Exception("Entry validation failed");
@@ -471,9 +492,16 @@ namespace FnGit {
     bool testProbe=int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_MODEL"),out testPort)&&testPort>=1024&&testPort<=65535&&testPort!=port;
     Render(await Api(new{action="forward-add",target="http://127.0.0.1："+(testProbe?testPort:1234)+"/v1",name="LM Studio"}));
     Render(await Api(new{action="forward-add",target="8080",name="HTTP 服务"}));
-    if(state.Forwards.Length!=2||!state.Forwards[0].Online)throw new Exception("forward list failed");
+    int expected=Program.Unified?3:2;
+    if(state.Forwards.Length!=expected||!state.Forwards[0].Online)throw new Exception("forward list failed");
     Render(await Api(new{action="forward-toggle",id=state.Forwards[1].ID,enabled=false}));
     Select("Map");
+    if(Program.Unified&&testProbe){
+     if(!state.Forwards[2].NAS||!ValidWebsite(state.Forwards[2])||!ValidWebsite(state.Forwards[0])||B("GitNav").Visibility!=Visibility.Collapsed||B("TasksNav").Visibility!=Visibility.Collapsed)throw new Exception("独立网关入口异常");
+     if(state.Devices[0].Transport!="ws")throw new Exception("没有使用首选通道");
+     await TestWebsite(state.Forwards[0]);
+     await TestWebsite(state.Forwards[2]);
+    }
     if(testProbe){
      Render(await Api(new{action="device-name",Name="工作站",Generation=state.Generation}));
      if(state.Devices.Length!=1||state.Devices[0].Name!="工作站"||state.Devices[0].Services!=1)throw new Exception("设备列表异常");
@@ -500,10 +528,14 @@ namespace FnGit {
      var s=await Api(new{action="status"});
      if(s.Online){Render(s);break;}
     }
-    if(!state.Online||state.Generation==old||state.Forwards.Length!=2||state.Forwards[0].ID!=savedID||!state.Forwards[0].Online||state.Forwards[1].Online||state.Devices[0].Services!=1)
+    if(!state.Online||state.Generation==old||state.Forwards.Length!=expected||state.Forwards[0].ID!=savedID||!state.Forwards[0].Online||state.Forwards[1].Online||state.Devices[0].Services!=1)
      throw new Exception("重新连接后链接、计数或暂停状态异常");
+    if(Program.Unified&&testProbe){
+     if(state.Devices[0].Transport!="http")throw new Exception("未切换到 HTTP 备用通道");
+     await TestWebsite(state.Forwards[2]);
+    }
     Console.WriteLine("Forward list and pause verified.");
-    Console.WriteLine("Embedded WebView2 paired, catalog and real Git clone verified.");
+    Console.WriteLine(Program.Unified?"独立版 WebView2 配对和网页访问通过。":"Embedded WebView2 paired, catalog and real Git clone verified.");
    }finally{
     CloseSession();
    }

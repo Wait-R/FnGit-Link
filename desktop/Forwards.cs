@@ -11,7 +11,8 @@ namespace FnGit {
   public bool Local;
  }
  public class Forward {
-  public string ID, Name, Target, URL;
+  public string ID, Name, Target, URL, WebURL;
+  public bool NAS;
   public bool Enabled, Local, Online;
   public long Requests,Active;
   public string Device,Health;
@@ -46,7 +47,7 @@ namespace FnGit {
     deviceGeneration=s.Generation;
    }
    Find<Expander>("GatewayDevices").Header=canName?"网关设备   ·   "+list.Length+" 台在线":"网关设备   ·   监测设置";
-   Label("DeviceList").Text=!s.Online?"连接飞牛后查看设备":!canName?"飞牛 0.4.4 支持设备命名和在线列表。当前可使用逐链接监测。":
+   Label("DeviceList").Text=!s.Online?"连接飞牛后查看设备":!canName?"等待飞牛返回在线设备列表。":
     String.Join("\n",Array.ConvertAll(list,d=>(d.Local?"本机  ·  ":"其他  ·  ")+d.Name+"    "+(d.Transport=="ws"?"WebSocket":"HTTP 备用")+"    "+d.Services+" 个服务"));
   }
   int refreshTicks;
@@ -68,12 +69,12 @@ namespace FnGit {
    forwardSnapshot=key;
    var rows=Find<StackPanel>("ForwardRows");rows.Children.Clear();
    var all=s.Forwards??new Forward[0];
-   if(scope>0)all=Array.FindAll(all,row=>scope==1?row.Local:scope==2?!row.Local:row.Local&&!row.Enabled);
+   if(scope>0)all=Array.FindAll(all,row=>scope==1?row.Local:scope==2?!row.Local&&!row.NAS:scope==4?row.NAS:row.Local&&!row.Enabled);
    int online=Array.FindAll(all,row=>row.Online).Length;
    Label("ServiceCount").Text="我的链接   "+all.Length+"    ·    "+online+" 在线";
    if(all.Length==0){
     rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=new TextBlock{
-     Text=scope>0?"没有符合筛选条件的链接。":s.Online?"还没有链接。在上方添加本机服务，或等待另一台电脑上线。":"登录后，已保存的链接和其他电脑的在线服务会显示在这里。",
+     Text=scope>0?"没有符合筛选条件的链接。":s.Online?"还没有链接。在上方添加本机服务，或等待其他设备上线。":"登录后，已保存的链接和其他设备的在线服务会显示在这里。",
      TextWrapping=TextWrapping.Wrap,Foreground=Color("#53677E"),Margin=new Thickness(0,18,0,18),HorizontalAlignment=HorizontalAlignment.Center}});
    }
    foreach(var item in all){
@@ -112,20 +113,35 @@ namespace FnGit {
      watch.ToolTip="转发页打开期间每分钟一次 HEAD /，不调用模型";
      DockPanel.SetDock(watch,Dock.Right);source.Children.Add(watch);
     }
-    source.Children.Add(new TextBlock{Text=item.Local?"本机  ·  "+item.Target+"     "+item.Requests+" 次请求  ·  "+item.Active+" 处理中":"来自  ·  "+(String.IsNullOrEmpty(item.Device)?"另一台电脑":item.Device),FontSize=12,Foreground=Color("#596C82"),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});
+    source.Children.Add(new TextBlock{Text=item.Local?"本机  ·  "+item.Target+"     "+item.Requests+" 次请求  ·  "+item.Active+" 处理中":item.NAS?"飞牛本机  ·  在飞牛端管理此链接":"来自  ·  "+(String.IsNullOrEmpty(item.Device)?"另一台电脑":item.Device),FontSize=12,Foreground=Color("#596C82"),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});
     lines.Children.Add(source);
     var address=new DockPanel();
     var model=RowButton("复制 /v1",()=>Copy(item.URL.TrimEnd('/')+"/v1"));
     model.ToolTip="复制 OpenAI 兼容客户端的 Base URL";
     DockPanel.SetDock(model,Dock.Right);address.Children.Add(model);
-    var copy=RowButton("复制链接",()=>Copy(item.URL));copy.Background=Color("#E5F7F1");copy.Foreground=Color("#006849");
+    var copy=RowButton(Program.Unified?"复制 API":"复制链接",()=>Copy(item.URL));copy.Background=Color("#E5F7F1");copy.Foreground=Color("#006849");
     DockPanel.SetDock(copy,Dock.Right);address.Children.Add(copy);
+    if(Program.Unified&&ValidWebsite(item)){
+     var open=RowButton("打开网页",()=>{
+      try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.WebURL){UseShellExecute=true});}
+      catch{Label("Message").Text="无法打开默认浏览器，请复制网页地址。";}
+     });
+     open.IsEnabled=item.Online;
+     open.ToolTip=item.WebURL;
+     DockPanel.SetDock(open,Dock.Right);address.Children.Add(open);
+     var web=RowButton("复制网页",()=>Copy(item.WebURL));
+     DockPanel.SetDock(web,Dock.Right);address.Children.Add(web);
+    }
     address.Children.Add(new TextBox{Text=item.URL,IsReadOnly=true,MinHeight=32,FontFamily=new FontFamily("Consolas"),FontSize=13,Padding=new Thickness(7,4,7,4),VerticalContentAlignment=VerticalAlignment.Center,ToolTip=item.URL});
     lines.Children.Add(address);
     if(item.Watching)lines.Children.Add(new TextBlock{Text="监测  ·  "+(String.IsNullOrEmpty(item.Health)?"等待服务上线":item.Health),TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=Color("#495D77"),Margin=new Thickness(0,9,0,0)});
     if(item.ID==probeId)lines.Children.Add(new TextBlock{Text=probeReport,TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=Color("#34537A"),Margin=new Thickness(0,9,0,0)});
     rows.Children.Add(new Border{Style=(Style)main.FindResource("card"),Child=lines,Padding=new Thickness(18,11,18,13),Margin=new Thickness(0,0,0,9)});
    }
+  }
+  bool ValidWebsite(Forward item){
+   return System.Text.RegularExpressions.Regex.IsMatch(item.ID??"",@"\A[A-Z2-7]{26}\z")&&
+    item.WebURL=="http://"+item.ID.ToLowerInvariant()+".localhost:"+port+"/";
   }
   async Task RefreshLinks(){Render(await Api(new{action="forward-list"}));}
   void WireForwards(){

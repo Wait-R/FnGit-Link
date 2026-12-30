@@ -55,7 +55,7 @@ if(match){
    el('p','默认访问端口为 '+port+'。若改过端口，请用 Windows 客户端中显示的地址。暂停期间链接不可用，恢复后地址不变。'))
  }
  async function guide(){
-  const files=el('div','正在读取安装包信息…')
+  const files=el('div','正在读取安装包信息…','download')
   dialog('连接 Windows',el('p','1. 在要访问或提供服务的电脑上运行 Windows 版 Fn统一网关。'),files,
    el('p','2. 输入 FN Connect 入口并登录同一账号，或复制下方已经连接的应用地址。外网请使用 HTTPS。'),
    copyField('当前应用地址',origin+base+'/'),

@@ -26,13 +26,13 @@
     <Button x:Name="ConnectionNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE968;" Margin="0,3,14,0"/><TextBlock>设备连接</TextBlock></StackPanel></Button>
     <Button x:Name="GitNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,3,14,0"/><TextBlock>Git 仓库</TextBlock></StackPanel></Button>
     <Button x:Name="TasksNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" Margin="0,3,14,0"/><TextBlock>下载任务</TextBlock></StackPanel></Button>
-    <Button x:Name="MapNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8AB;" Margin="0,3,14,0"/><TextBlock>HTTP 转发</TextBlock></StackPanel></Button>
+    <Button x:Name="MapNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8AB;" Margin="0,3,14,0"/><TextBlock x:Name="MapCaption">HTTP 转发</TextBlock></StackPanel></Button>
     <Button x:Name="DiagnosticsNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D9;" Margin="0,3,14,0"/><TextBlock>连接诊断</TextBlock></StackPanel></Button>
     <Button x:Name="SettingsNav" Style="{StaticResource nav}"><StackPanel Orientation="Horizontal" Width="124"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,14,0"/><TextBlock>偏好设置</TextBlock></StackPanel></Button>
    </StackPanel>
    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,16,24">
     <TextBlock Foreground="#566982" FontSize="12" x:Name="Listen"/>
-    <TextBlock Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.4-3</TextBlock>
+    <TextBlock x:Name="DesktopVersion" Foreground="#75849D" FontSize="12" Margin="0,6,0,0">桌面助手   /   0.4.4-3</TextBlock>
    </StackPanel>
   </DockPanel>
   <Grid Grid.Column="1" Margin="30,24,30,18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -88,8 +88,8 @@
     </StackPanel>
     <StackPanel x:Name="MapPage" Visibility="Collapsed">
      <Border Style="{StaticResource card}" Padding="20,15"><StackPanel>
-      <TextBlock Style="{StaticResource title}" Text="添加本机服务"/>
-      <TextBlock Style="{StaticResource tip}" Text="在提供服务的电脑输入端口或本机地址，按回车生成链接。另一台电脑登录同一账号即可复制。"/>
+      <DockPanel><Button DockPanel.Dock="Right" x:Name="ManagePorts" Content="管理飞牛端口 ↗" Visibility="Collapsed" Padding="10,3" MinHeight="29" FontSize="13"/><TextBlock Style="{StaticResource title}" Text="添加本机服务" VerticalAlignment="Center"/></DockPanel>
+      <TextBlock x:Name="MapHint" Style="{StaticResource tip}" Text="在提供服务的电脑输入端口或本机地址，按回车生成链接。另一台电脑登录同一账号即可复制。"/>
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="6*"/><ColumnDefinition Width="4*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Margin="0,0,10,0"><TextBlock FontSize="13" Margin="0,0,0,6" Text="本机 HTTP 地址"/><TextBox x:Name="Target" Text="127.0.0.1:1234" ToolTip="可粘贴 http://127.0.0.1:1234/v1，将共享整个端口" FontFamily="Consolas" FontSize="15"/></StackPanel>
        <StackPanel Grid.Column="1" Margin="0,0,10,0"><TextBlock FontSize="13" Margin="0,0,0,6" Text="服务名称（可选）"/><TextBox x:Name="ServiceName" MaxLength="48"/></StackPanel>
@@ -117,7 +117,7 @@
     <StackPanel x:Name="DiagnosticsPage" Visibility="Collapsed">
      <Border Style="{StaticResource card}"><StackPanel>
       <TextBlock Style="{StaticResource title}" Text="连接与本机环境"/>
-      <TextBlock Style="{StaticResource tip}" Text="检查本机 Git、Git LFS 和当前飞牛通道。选择本机仓库可一并检查 origin 的地址映射，不会推送或拉取代码。"/>
+      <TextBlock x:Name="DiagnosticHint" Style="{StaticResource tip}" Text="检查本机 Git、Git LFS 和当前飞牛通道。选择本机仓库可一并检查 origin 的地址映射，不会推送或拉取代码。"/>
       <WrapPanel>
        <Button x:Name="Diagnose" Content="重新检查" Style="{StaticResource action}" Margin="0,0,8,4"/>
        <Button x:Name="CheckMapping" Content="选择仓库并检查…" Margin="0,0,8,4"/>
@@ -126,13 +126,13 @@
       <Border Background="#F5F8FD" CornerRadius="7" Padding="16,12" Margin="0,14,0,2">
        <TextBlock x:Name="Report" TextWrapping="Wrap" LineHeight="26" Text="请点击重新检查。"/>
       </Border>
-      <TextBlock Style="{StaticResource tip}" Margin="0,10,0,0" Text="速度为检查期间的通道采样值。报告不含设备地址、账号、文件路径、仓库名和凭据。"/>
+      <TextBlock Style="{StaticResource tip}" Margin="0,10,0,0" Text="速度为检查期间的通道采样值。报告不含设备地址、账号、文件路径和凭据。"/>
      </StackPanel></Border>
     </StackPanel>
     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
      <Border Style="{StaticResource card}"><StackPanel>
       <TextBlock Style="{StaticResource title}" Text="大文件下载限速"/>
-      <TextBlock Style="{StaticResource tip}" Text="本机所有任务共享上限。Git 查询和模型流优先，交互期间大文件暂降至 75%。"/>
+      <TextBlock x:Name="RateTip" Style="{StaticResource tip}" Text="本机所有任务共享上限。Git 查询和模型流优先，交互期间大文件暂降至 75%。"/>
       <WrapPanel Margin="0,8,0,0">
        <TextBox x:Name="Rate" Width="90" MaxLength="7" AutomationProperties.Name="大文件下载上限"/>
        <TextBlock VerticalAlignment="Center" Margin="7,0,18,0" Text="KiB/s"/>

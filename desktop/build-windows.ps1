@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([string]$Engine, [string]$OutFile, [string]$Icon, [string]$WebViewDir=$env:FNGIT_WEBVIEW_SDK)
+param([string]$Engine, [string]$OutFile, [string]$Icon, [string]$WebViewDir=$env:FNGIT_WEBVIEW_SDK, [switch]$Gateway)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $framework="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
@@ -25,4 +25,5 @@ try {
 } finally {$bw.Dispose();$buf.Dispose()}
 $refs=@("$framework\WPF\PresentationCore.dll","$framework\WPF\PresentationFramework.dll","$framework\WPF\WindowsBase.dll","$framework\System.Xaml.dll",'System.Net.Http.dll','System.Web.Extensions.dll','System.Windows.Forms.dll','System.Drawing.dll',$core,$wpf)
 $flags=$refs|ForEach-Object {"/reference:$_"}
-& "$framework\csc.exe" /nologo /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$OutFile" "/win32icon:$iconFile" @flags "/resource:$Icon,brand.png" "/resource:$Engine,engine.exe" "/resource:$native,WebView2Loader.dll" "/resource:$core,Microsoft.Web.WebView2.Core.dll" "/resource:$wpf,Microsoft.Web.WebView2.Wpf.dll" "/resource:$PSScriptRoot\Main.xaml,Main.xaml" "$PSScriptRoot\Program.cs" "$PSScriptRoot\Devices.cs" "$PSScriptRoot\Forwards.cs" "$PSScriptRoot\Tasks.cs"
+$define=if($Gateway){"/define:UNIFIED"}else{"/define:FNGIT"}
+& "$framework\csc.exe" $define /nologo /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$OutFile" "/win32icon:$iconFile" @flags "/resource:$Icon,brand.png" "/resource:$Engine,engine.exe" "/resource:$native,WebView2Loader.dll" "/resource:$core,Microsoft.Web.WebView2.Core.dll" "/resource:$wpf,Microsoft.Web.WebView2.Wpf.dll" "/resource:$PSScriptRoot\Main.xaml,Main.xaml" "$PSScriptRoot\Program.cs" "$PSScriptRoot\Devices.cs" "$PSScriptRoot\Forwards.cs" "$PSScriptRoot\Tasks.cs"

@@ -7,6 +7,13 @@
 - `internal/gateway/portal.*` 是飞牛管理页，`ports.go` 管理飞牛回环服务。旧应用和新应用共用 `pairing.js` 的 WebSocket 与 HTTP 备用通道。目录由 `forwards.go` 合并。网页经独立的 `*.localhost` 源，程序继续使用 `/f/`，两种流量均需已配对通道。
 - 在 Go 开发环境运行 `go test ./internal/client -run TestUnified -count=1`。只在隔离夹具中模拟登录，不能将模拟身份逻辑打入包内。
 
+## Windows 与独立打包
+
+- Windows x64 需要 Go（见 `go.mod`）、.NET Framework 4.x 的 C# 编译器、PowerShell 7.3 及以上、WebView2 SDK 1.0.2903.40 和 fnpack。用 `FNGIT_WEBVIEW_SDK` 指向解压目录，fnpack 可放在 `.tools`、PATH 或通过 `-Fnpack` 指定。测试机需要 WebView2 Runtime，脚本语法检查需要 Node.js。
+- `./build-gateway.ps1` 用独立暂存目录生成两端产物。默认旧版编译命令不变。
+- `desktop/build-windows.ps1 -Gateway` 定义独立版开关。桌面通过 `cmd/helper -desktop -gateway` 启动本机进程。该模式按白名单处理操作，不接入仓库和附件队列。Windows 登录、组件和端口配置保存在 `%LOCALAPPDATA%\FnGateway`，自启动项按产品和端口分开。
+- 构建后运行 `go test -tags desktoptest ./internal/client -run '^TestUnifiedWindowsDesktop$' -count=1 -timeout 3m`。临时 WebView2 配置在本机模拟 fnOS 入口，测试页面使用 `internal/client/testdata/portal.html`。可加环境变量 `FNGIT_RENDER_TEST=1` 导出预览到 `dist`，不提交图片。所有真实登录需由用户完成。
+
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
 

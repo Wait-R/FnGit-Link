@@ -6,6 +6,8 @@
 
 [使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
 
+**本机构建**　使用 PowerShell 7.3 及以上运行 `./build-gateway.ps1`，从 `dist` 领取 `fngateway-0.1.0-x86.fpk` 和 `FnGateway.exe`。FPK 已内置同一次构建的 Windows 客户端。未签名包仅供本机核验与调试，不向仓库上传二进制。
+
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
 

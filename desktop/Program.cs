@@ -19,7 +19,14 @@ using System.Security.Cryptography;
 
 namespace FnGit {
  internal class Program {
-  internal static string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FnGitLink");
+#if UNIFIED
+  internal static readonly bool Unified=true;
+#else
+  internal static readonly bool Unified=false;
+#endif
+  internal static string BasePath{get{return Unified?"/app/fngateway":"/app/fngitlink";}}
+  internal static string Product{get{return Unified?"FnGateway":"FnGitLink";}}
+  internal static string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Product);
   internal static string Bin;
   internal static byte[] Resource(string name) {
    using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -36,7 +43,7 @@ namespace FnGit {
   [STAThread] public static int Main(string[] args) {
    bool check=Array.IndexOf(args,"-selftest")>=0;
    try {
-    int port=19540;int ix=Array.IndexOf(args,"-port");
+    int port=Unified?19560:19540;int ix=Array.IndexOf(args,"-port");
     if(ix>=0&&(ix+1>=args.Length||!int.TryParse(args[ix+1],out port)||port<1||port>65535))throw new Exception("请指定有效的本机端口。");
     if(check)Home=Path.Combine(Path.GetTempPath(),"fngit-ui-"+Guid.NewGuid().ToString("N"));
     var engine=Resource("engine.exe");
@@ -93,7 +100,7 @@ namespace FnGit {
   bool testing,updating;
   string testRun;
   const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
-  string AutoName{get{return "FnGitLink-"+port;}}
+  string AutoName{get{return Program.Product+"-"+port;}}
   string AutoCommand(bool quiet){return "\""+Assembly.GetExecutingAssembly().Location+"\" -port "+port+" -autostart"+(quiet?" -tray":"");}
   string GetLaunch(){
    if(testing)return testRun;
@@ -141,13 +148,13 @@ namespace FnGit {
   Brush Color(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
   public Desktop(int p){port=p;origin="http://127.0.0.1:"+port;}
   void StartEngine(){
-   var startInfo=new ProcessStartInfo(Path.Combine(Program.Bin,"engine.exe"),"-desktop -port "+port){
+   var startInfo=new ProcessStartInfo(Path.Combine(Program.Bin,"engine.exe"),"-desktop "+(Program.Unified?"-gateway ":"")+"-port "+port){
     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,WorkingDirectory=Program.Bin
    };
    startInfo.EnvironmentVariables["FNGIT_CONFIG_HOME"]=Program.Home;
    engine=Process.Start(startInfo);
    var ready=engine.StandardOutput.ReadLineAsync();
-   if(!ready.Wait(8000)||ready.Result==null||!ready.Result.StartsWith("READY ")) throw new Exception("无法启动本机服务。请先退出占用 "+port+" 的旧助手，或用 -port 19542 指定另一个端口。");
+   if(!ready.Wait(8000)||ready.Result==null||!ready.Result.StartsWith("READY ")) throw new Exception("无法启动本机服务。请先退出占用 "+port+" 的旧助手，或用 -port 参数指定另一个端口。");
    http.DefaultRequestHeaders.Add("X-FnGit-Desktop",ready.Result.Substring(6));
    http.DefaultRequestHeaders.Add("X-FnGit-UI","1");http.DefaultRequestHeaders.Add("Origin",origin);
   }
@@ -163,7 +170,7 @@ namespace FnGit {
    foreach(string item in new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
     Visible(item+"Page",item==k);B(item+"Nav").Background=Color(k==item?"#EAF1FF":"#FFFFFF");B(item+"Nav").Foreground=Color(k==item?"#245BE4":"#495D77");
    }
-   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?"HTTP 转发":k=="Diagnostics"?"连接诊断":"偏好设置";
+   Label("Title").Text=k=="Connection"?"设备连接":k=="Git"?"Git 仓库":k=="Tasks"?"下载任务":k=="Map"?(Program.Unified?"端口共享":"HTTP 转发"):k=="Diagnostics"?"连接诊断":"偏好设置";
    Label("Message").Text="";
   }
   void Render(Reply s){
@@ -174,12 +181,16 @@ namespace FnGit {
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)ShowTasks(new Reply());
    }
    if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
-   Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+"  ·  本端口生效。全站限速请在飞牛端设置。";
+   Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+(Program.Unified?"  ·  只影响本机当前网关。":"  ·  本端口生效。全站限速请在飞牛端设置。");
    state=s;
    Label("Status").Text=s.Online?"●   已连接  ·  "+new Uri(s.Origin).Authority:session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
    Find<Border>("Badge").Background=Color(s.Online?"#D5F5E9":"#E5EAF1");
    if(tray!=null)tray.Text=s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
+   if(Program.Unified){
+    B("ManagePorts").IsEnabled=s.Online;
+    if(!testing&&changed&&s.Online&&Find<StackPanel>("ConnectionPage").Visibility==Visibility.Visible)Select("Map");
+   }
    RenderForwards(s);
    Visible("RetrySession",session!=null&&!s.Online&&login==null);
    B("RetrySession").IsEnabled=!cloning;
@@ -193,7 +204,7 @@ namespace FnGit {
     catch(IOException){Label("Message").Text="无法保存设备地址，下次需重新输入。";}
    }
    if(changed||!s.Online){
-    ResetCatalog();
+    if(!Program.Unified)ResetCatalog();
     if(changed&&s.Online&&session!=null)session.Hide();
     Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
    }
@@ -233,7 +244,7 @@ namespace FnGit {
     dc.DrawRectangle(new VisualBrush(grid),null,new Rect(0,0,914,610));
    }
    image.Render(visual);png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
-   using(var output=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FnGit-"+view+".png")))png.Save(output);
+   using(var output=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,(Program.Unified?"FnGateway-":"FnGit-")+view+".png")))png.Save(output);
   }
   async Task Poll(){
    try{
@@ -263,7 +274,17 @@ namespace FnGit {
     }
    });
    B("CopyReport").Click+=(s,e)=>Copy(Label("Report").Text);
-   WireTasks();
+   if(Program.Unified){
+    Visible("GitNav",false);Visible("TasksNav",false);Visible("CheckMapping",false);
+    Visible("ManagePorts",true);Box("Target").Clear();
+    Label("MapCaption").Text="端口共享";
+    Label("DesktopVersion").Text="独立版   /   0.1.0";
+    Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
+    Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
+    Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和模型流优先。";
+    Find<ComboBox>("ServiceFilter").Items.Add(new ComboBoxItem{Content="飞牛本机"});
+    On("ManagePorts",async()=>{if(state.Online)manager=await Web(manager,state.Origin+Program.BasePath+"/","飞牛端口共享",false);});
+   }else WireTasks();
    B("ConnectionNav").Click+=(s,e)=>Select("Connection");
    B("SettingsNav").Click+=(s,e)=>{Select("Settings");StartupOptions(false);};
    Box("AppPath").Text=Assembly.GetExecutingAssembly().Location;
@@ -338,14 +359,14 @@ namespace FnGit {
      try{
       var st=await Api(new {action="status"});
       if(st.Online)throw new Exception("expected offline");
-      if((await Api(new{action="validate",url="http://127.0.0.1:11021/app/fngitlink/"})).Origin!="http://127.0.0.1:11021")throw new Exception("validate failed");
+      if((await Api(new{action="validate",url="http://127.0.0.1:11021"+Program.BasePath+"/"})).Origin!="http://127.0.0.1:11021")throw new Exception("validate failed");
       Render(await Api(new{action="bandwidth",Rate=160}));
       if(state.Rate!=160||Box("Rate").Text!="160")throw new Exception("下载限速设置未生效");
       await EnvironmentForDevice();
-      await ReadTasks();
+      if(!Program.Unified)await ReadTasks();
       await Diagnose("");
       if(!Label("Report").Text.Contains("本机回环端口"))throw new Exception("诊断报告异常");
-      foreach(var key in new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
+      foreach(var key in Program.Unified?new[]{"Connection","Map","Diagnostics","Settings"}:new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
        Select(key);main.Measure(new Size(914,650));main.Arrange(new Rect(0,0,914,650));main.UpdateLayout();
        RenderPreview(key);
       }
@@ -364,9 +385,9 @@ namespace FnGit {
    tray=new Forms.NotifyIcon{Icon=Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),Text="Fn统一网关",Visible=true};
    tray.DoubleClick+=(s,e)=>Show();tray.ContextMenu=new Forms.ContextMenu();
    tray.ContextMenu.MenuItems.Add("打开 Fn统一网关",(s,e)=>Show());
-   tray.ContextMenu.MenuItems.Add("Git 仓库",async(s,e)=>{Show();Select("Git");if(state.Online)await Guard(Catalog);});
-   tray.ContextMenu.MenuItems.Add("下载任务",async(s,e)=>{Show();Select("Tasks");await Guard(ReadTasks);});
-   tray.ContextMenu.MenuItems.Add("HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
+   if(!Program.Unified)tray.ContextMenu.MenuItems.Add("Git 仓库",async(s,e)=>{Show();Select("Git");if(state.Online)await Guard(Catalog);});
+   if(!Program.Unified)tray.ContextMenu.MenuItems.Add("下载任务",async(s,e)=>{Show();Select("Tasks");await Guard(ReadTasks);});
+   tray.ContextMenu.MenuItems.Add(Program.Unified?"端口共享":"HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
    tray.ContextMenu.MenuItems.Add("退出助手",(s,e)=>Quit());
    if(File.Exists(profileFile)){
     var last=File.ReadAllLines(profileFile);
