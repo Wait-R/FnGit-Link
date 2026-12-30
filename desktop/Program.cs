@@ -198,10 +198,13 @@ namespace FnGit {
    if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
    Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+(Program.Unified?"  ·  只影响本机当前网关。":"  ·  本端口生效。全站限速请在飞牛端设置。");
    state=s;
-   Label("Status").Text=s.Online?"●   已连接  ·  "+(Program.Unified?(s.Username??"飞牛"):new Uri(s.Origin).Authority):session!=null?"●   等待连接":"●   未连接";
+   if(s.Online)needsLogin=null;
+   bool expired=needsLogin!=null;
+   if(Program.Unified)B("OpenSession").Content=expired&&login!=null?"打开登录页":"查看连接";
+   Label("Status").Text=expired?"●   需登录":s.Online?"●   已连接  ·  "+(Program.Unified?(s.Username??"飞牛"):new Uri(s.Origin).Authority):session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
    Find<Border>("Badge").Background=Color(s.Online?"#D5F5E9":"#E5EAF1");
-   if(tray!=null)tray.Text=s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
+   if(tray!=null)tray.Text=expired?"Fn统一网关 · 需重新登录":s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
    if(Program.Unified){
     B("ManagePorts").IsEnabled=s.Online;
     if(!testing&&changed&&s.Online&&Find<StackPanel>("ConnectionPage").Visibility==Visibility.Visible)Select("Map");
@@ -209,7 +212,9 @@ namespace FnGit {
    RenderForwards(s);
    Visible("RetrySession",session!=null&&!s.Online&&login==null);
    B("RetrySession").IsEnabled=!cloning;
-   Visible("CompleteLogin",login!=null);Visible("Disconnect",s.Online||session!=null||login!=null);Visible("OpenSession",session!=null||login!=null);
+   Visible("CompleteLogin",login!=null&&!expired);
+   Visible("Disconnect",s.Online||session!=null||login!=null);
+   Visible("OpenSession",login!=null||session!=null&&!expired);
    B("Refresh").IsEnabled=s.Online;B("Browse").IsEnabled=s.Online;
    Box("Address").IsReadOnly=s.Online||session!=null||login!=null;
    Visible("Connect",!s.Online&&session==null&&login==null);
@@ -222,7 +227,9 @@ namespace FnGit {
    if(changed||!s.Online){
     if(!Program.Unified)ResetCatalog();
     if(changed&&s.Online&&session!=null)session.Hide();
-    Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
+    if(expired){
+     Label("SessionTip").Text=login!=null?"尚未登录或登录已失效。请打开登录页，登录后将自动连接。":"飞牛登录已失效。请点击「重新连接」并在飞牛页面登录。";
+    }else Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
    }
   }
   async Task Guard(Func<Task> task){
@@ -294,7 +301,7 @@ namespace FnGit {
     Visible("GitNav",false);Visible("TasksNav",false);Visible("CheckMapping",false);
     Box("Target").Clear();
     Label("MapCaption").Text="端口转发";
-    Label("DesktopVersion").Text="独立版   /   0.2.0";
+    Label("DesktopVersion").Text="独立版   /   0.2.0-1";
     Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
     Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
     Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和事件流优先。";
@@ -335,6 +342,7 @@ namespace FnGit {
    On("RetrySession",RetrySession);
    On("CompleteLogin",async()=>{
     if(login==null)return;
+    if(needsLogin==login){ShowLoginWindow();return;}
     var uri=((WebView2)login.Content).Source;
     if(uri==null||uri.Host=="fnos.net"||uri.UserInfo!=""||uri.Scheme!="https"&&uri.Scheme!="http")throw new Exception("请先在飞牛页面打开你的设备并完成登录。");
     await ConnectDevice(uri.GetLeftPart(UriPartial.Authority));
@@ -342,7 +350,7 @@ namespace FnGit {
    On("Browse",async()=>{manager=await Web(manager,state.Origin+"/app/fngitlink/","仓库管理",false);});
    On("Disconnect",Disconnect);
    On("Forget",Forget);
-   B("OpenSession").Click+=(s,e)=>{var win=session??login;if(win!=null){win.Show();win.Activate();}};
+   B("OpenSession").Click+=(s,e)=>ShowLoginWindow();
    Box("Address").KeyDown+=async(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter&&!Box("Address").IsReadOnly)await Guard(Connect);};
    Projects.SelectionChanged+=(s,e)=>UpdateCommand();
    B("Copy").Click+=(s,e)=>Copy(Box("Command").Text);

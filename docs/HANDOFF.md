@@ -1,6 +1,15 @@
-# Fn统一网关 · 0.2.0 开发交接
+# Fn统一网关 · 0.2.0-1 开发交接
 
 仅在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 继续开发。独立应用基于 `557b2ec` 的 0.1.0，旧版 FnGit Link 留在 [main](https://github.com/Wait-R/FnGit-Link/tree/main)。不执行旧仓库的迁移、同步或安装命令。[使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md)
+
+## 0.2.0-1 外网修订
+
+飞牛端 0.2.0 可以直接配合 Windows 0.2.0-1。本次修改登录窗口、断线时的身份检查和自检，未改数据目录、权限格式、转发协议或 NAS 后端。0.2.0-1 的 FPK 用于需要从飞牛下载新版客户端的场景，现有 NAS 无需为本次修复重新安装。新版未签名 FPK 指纹见验收记录，未经用户核对确认不得安装。
+
+- 已验证 FN Connect 可能在会话失效时返回 HTTP 200 和纯文本 `invalid token`。旧版只识别成功状态，其他情况都留在等待连接。独立版在 `desktop/Devices.cs` 中识别该正文及 HTTP 401。只有同一设备来源、当前窗口的状态消息生效。配对窗口离线期间最多每 10 秒定时检查一次，成功在线后跳过。登录窗口继续检查就绪状态，重新授权后自动连接。登录检查只返回状态，Cookie 和凭据留在飞牛登录页面。
+- `desktop/Program.cs` 区分需登录和普通掉线，托盘模式每个窗口首次识别时提醒一次。程序不会替用户提交密码、清空会话或重新发送断线前的请求。故障重现和使用方式见[使用说明](Fn统一网关-使用说明.md)。
+- `TestUnifiedWindowsDesktop` 使用真实 WebView2 及模拟网关，依次覆盖首次登录返回 200 无效会话、正常登录、连接中断后返回 401、重新连接并通过 HTTP 备用通道恢复网页和 TCP。自检仅对本地测试服务触发失效，外网复测未强制注销用户。
+- 后续复测用两个隔离的桌面实例和独立回环服务，保留用户日常运行的客户端、启动项和 NAS 规则。当前已经通过外网实测的组合以及仍需真机确认的范围见[验收记录](Fn统一网关-验收记录.md)。
 
 ## 账号、权限和存储
 
@@ -33,7 +42,7 @@ python -B standalone/verify.py
 go test -tags desktoptest ./internal/client -run '^TestUnifiedWindowsDesktop$' -count=1 -timeout 3m
 ```
 
-另在 Linux amd64 编译目标上执行 `go vet ./cmd/nas ./internal/...`。用 `go test ./internal/... -run TestUnified -count=1` 快速回归。测试只使用临时目录、本机回环服务及模拟网关身份，不把登录信息或设备地址写入仓库。
+另在 Linux amd64 编译目标上执行 `go vet ./cmd/nas ./internal/...`。用 `go test ./internal/... -run TestUnified -count=1` 快速回归。上述自动化测试只使用临时目录、本机回环服务及模拟网关身份，不把登录信息或设备地址写入仓库。
 
 公开仓库仅推送源码与文档。未签名包只供本机调试，重建后重新核对指纹，用户确认前不安装。实机验收顺序见验收记录。
 

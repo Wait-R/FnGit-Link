@@ -12,6 +12,18 @@ using Forms=System.Windows.Forms;
 namespace FnGit {
  internal partial class Desktop{
   CoreWebView2Environment browser;
+  Window needsLogin;
+  void ShowLoginRequired(Window source){
+   if(needsLogin==source||state.Online)return;
+   needsLogin=source;
+   Render(state);
+   if(tray!=null&&!main.IsVisible)
+    tray.ShowBalloonTip(6000,"Fn统一网关","飞牛登录已失效，请打开网关重新登录。",Forms.ToolTipIcon.Info);
+  }
+  void ShowLoginWindow(){
+   var win=login??session;
+   if(win!=null){win.Show();win.WindowState=WindowState.Normal;win.Activate();}
+  }
   async Task<CoreWebView2Environment> EnvironmentForDevice(){
    if(browser==null){
     CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bin);
@@ -37,6 +49,7 @@ namespace FnGit {
    w.Closing+=(s,e)=>{if(bridge&&!quitting&&w==session){e.Cancel=true;w.Hide();}};
    w.Closed+=(s,e)=>{
     probe.Stop();control.Dispose();if(w==manager)manager=null;
+    if(needsLogin==w)needsLogin=null;
     if(w==login){login=null;if(!quitting)Render(state);}
    };
    if(silent&&(bridge||authorize)){
@@ -46,7 +59,7 @@ namespace FnGit {
    try{
     await control.EnsureCoreWebView2Async(await EnvironmentForDevice());
     var core=control.CoreWebView2;
-    core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=authorize;
+    core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=authorize||(Program.Unified&&bridge);
     core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsGeneralAutofillEnabled=false;
     core.NewWindowRequested+=(s,e)=>{
      e.Handled=true;
@@ -77,21 +90,28 @@ namespace FnGit {
      }
      e.Cancel=true;Label("Message").Text="已阻止跨设备跳转，请核对飞牛地址。";
     };
-    if(authorize){
-     // The official page owns sign-in and cookies. Only a readiness bit is
-     // returned to WPF. No credential, cookie or page contents are exported.
+    if(authorize||Program.Unified&&bridge){
+     // FN Connect 在登录失效时也可能返回 200。只传回状态，登录信息留在官方页面。
+     if(bridge)probe.Interval=TimeSpan.FromSeconds(10);
      Func<Task> check=async()=>{
-      if(quitting||accepted||login!=w||host=="https://fnos.net")return;
+      if(quitting||accepted||host=="https://fnos.net"||(bridge?(session!=w||state.Online||needsLogin==w):login!=w))return;
       try{
        if(new Uri(core.Source).GetLeftPart(UriPartial.Authority)!=host)return;
        var script=@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;fetch('/app/fngitlink/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)}).then(r=>r.ok?r.text():'').then(v=>{if(v==='FnGit Link ready')window.chrome.webview.postMessage('ready')}).catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()";
-       if(Program.Unified)script=script.Replace("/app/fngitlink",Program.BasePath).Replace("FnGit Link ready","FnGateway ready");
+       if(Program.Unified)script=@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;
+        fetch('/app/fngateway/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)})
+        .then(r=>r.status===401?'invalid token':r.ok?r.text():'')
+        .then(v=>{if(v==='FnGateway ready')window.chrome.webview.postMessage('ready');
+                  else if(v.trim()==='invalid token')window.chrome.webview.postMessage('expired')})
+        .catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()";
        await core.ExecuteScriptAsync(script);
       }catch(Exception){/* Navigation may have disposed the previous document. */}
      };
      core.WebMessageReceived+=(s,e)=>{
       Uri src;
-      if(quitting||accepted||login!=w||e.WebMessageAsJson!="\"ready\""||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.GetLeftPart(UriPartial.Authority)!=host||host=="https://fnos.net")return;
+      if(quitting||accepted||(bridge?session!=w:login!=w)||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.GetLeftPart(UriPartial.Authority)!=host||host=="https://fnos.net")return;
+      if(Program.Unified&&e.WebMessageAsJson=="\"expired\""){ShowLoginRequired(w);return;}
+      if(bridge||e.WebMessageAsJson!="\"ready\"")return;
       var final=host;
       w.Dispatcher.BeginInvoke(new Action(async()=>{
        if(accepted||quitting||busy||login!=w||host!=final)return;
@@ -462,13 +482,19 @@ namespace FnGit {
    string url="http://127.0.0.1:"+fixture;
    Box("Address").Text=url+Program.BasePath+"/";
    await Connect();
+   bool sawExpiry=false;
    try{
     for(int i=0;i<90;++i){
+     if(Program.Unified&&needsLogin!=null&&needsLogin==login){
+      if(!Label("SessionTip").Text.Contains("登录已失效")||B("CompleteLogin").Visibility==Visibility.Visible||B("OpenSession").Visibility!=Visibility.Visible)throw new Exception("未显示重新登录提示");
+      sawExpiry=true;
+     }
      await Task.Delay(150);
      var s=await Api(new{action="status"});
      if(s.Online){Render(s);break;}
     }
     if(!state.Online||state.Origin!=url)throw new Exception("loopback desktop pairing failed");
+    if(Program.Unified&&(!sawExpiry||needsLogin!=null))throw new Exception("会话过期提示或登录恢复异常");
     if(!Program.Unified){
      await Catalog();
      if(catalogUser!="1000"||!Projects.Items.Contains("Orchid"))throw new Exception("catalog mismatch");
@@ -548,7 +574,13 @@ namespace FnGit {
     string savedID=state.Forwards[0].ID;
     await RetrySession();
     if(!state.Online||state.Generation!=old)throw new Exception("误重置了活跃连接");
+    if(Program.Unified)using(var mock=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}))
+     using(var r=await mock.GetAsync(url+"/test-expire"))r.EnsureSuccessStatusCode();
     Render(await Api(new{action="disconnect"}));
+    if(Program.Unified){
+     for(int i=0;i<90&&needsLogin==null;i++)await Task.Delay(150);
+     if(session==null||needsLogin!=session||!Label("SessionTip").Text.Contains("重新连接"))throw new Exception("断线后未提示重新登录");
+    }
     if(B("RetrySession").Visibility!=Visibility.Visible)throw new Exception("等待时缺少重连入口");
     await RetrySession();
     for(int i=0;i<90;++i){
@@ -559,6 +591,7 @@ namespace FnGit {
     if(!state.Online||state.Generation==old||state.Forwards.Length!=expected||state.Forwards[0].ID!=savedID||!state.Forwards[0].Online||state.Forwards[1].Online||state.Devices[0].Services!=1)
      throw new Exception("重新连接后链接、计数或暂停状态异常");
     if(Program.Unified&&testProbe){
+     if(needsLogin!=null)throw new Exception("连接恢复后仍提示登录失效");
      if(state.Devices[0].Transport!="http")throw new Exception("未切换到 HTTP 备用通道");
      await TestWebsite(Array.Find(state.Forwards,f=>f.NAS&&!f.TCP));
      await TestTCP(false);

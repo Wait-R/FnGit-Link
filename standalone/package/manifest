@@ -1,5 +1,5 @@
 appname=fngateway
-version=0.2.0
+version=0.2.0-1
 disable_authorization_path=true
 display_name="Fn统一网关"
 desc="在飞牛桌面管理网页和 TCP 端口。通过 FN Connect 访问飞牛和电脑上的服务，按连接分享给其他飞牛账号。"

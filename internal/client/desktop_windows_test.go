@@ -82,11 +82,12 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	exe, err := filepath.Abs(filepath.Join("..", "..", "dist", binary))
 	must(t, err)
 	var complete atomic.Bool
-	var upgrades atomic.Int32
+	var upgrades, sessionChecks atomic.Int32
+	var expire atomic.Bool
 	var page string
 	var bindPort int
 	if unified {
-		must(t, g.LoadHelpers(filepath.Dir(exe), "0.2.0"))
+		must(t, g.LoadHelpers(filepath.Dir(exe), "0.2.0-1"))
 		// 在与管理页不同的端口上回显任意二进制，供真实 Windows 进程做映射和重连测试。
 		echo, err := net.Listen("tcp4", "127.0.0.1:0")
 		must(t, err)
@@ -117,6 +118,20 @@ func runDesktopFixture(t *testing.T, unified bool) {
 			// 第二次配对拒绝升级，确认真实桌面端能回退到同一账号的 HTTP 通道。
 			if r.URL.Path == link.GatewayBase+"/link" && upgrades.Add(1) > 1 {
 				http.Error(w, "模拟不支持升级的反向代理", 502)
+				return
+			}
+			if r.URL.Path == "/test-expire" && complete.Load() {
+				expire.Store(true)
+				w.WriteHeader(204)
+				return
+			}
+			if r.URL.Path == link.GatewayBase+"/v1/session" && expire.Swap(false) {
+				http.Error(w, "请重新登录", 401)
+				return
+			}
+			if r.URL.Path == link.GatewayBase+"/v1/session" && sessionChecks.Add(1) == 1 {
+				w.Header().Set("Content-Type", "text/plain")
+				fmt.Fprintln(w, "invalid token")
 				return
 			}
 			if !complete.Load() {
@@ -187,7 +202,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 		if !complete.Load() {
 			t.Fatal("配置页未完成测试")
 		}
-		t.Log("独立版 WebView2 登录、飞牛管理页操作、网页代理、设备命名、分享撤销、TCP 映射及 HTTP 备用通道恢复通过")
+		t.Log("独立版 WebView2 登录过期识别和恢复、飞牛管理页操作、网页代理、设备命名、分享撤销、TCP 映射及 HTTP 备用通道恢复通过")
 		return
 	}
 	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测、断线重连与链接恢复自检通过")
