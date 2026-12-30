@@ -13,11 +13,14 @@ namespace FnGit {
  internal partial class Desktop{
   CoreWebView2Environment browser;
   Window needsLogin;
-  void ShowLoginRequired(Window source){
+  async void ShowLoginRequired(Window source){
    if(needsLogin==source||state.Online)return;
    needsLogin=source;
    Render(state);
-   if(tray!=null&&!main.IsVisible)
+   if(tray==null||main.IsVisible)return;
+   // 飞牛首页启动时可能先返回未登录，稍后自行续期。避免在正常续期时弹出误报。
+   await Task.Delay(8000);
+   if(!quitting&&needsLogin==source&&!state.Online&&tray!=null&&!main.IsVisible)
     tray.ShowBalloonTip(6000,"Fn统一网关","飞牛登录已失效，请打开网关重新登录。",Forms.ToolTipIcon.Info);
   }
   void ShowLoginWindow(){
