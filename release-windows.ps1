@@ -44,7 +44,8 @@ $head = (git rev-parse HEAD).Trim()
 if (-not $Commit) { $Commit = $head }
 $Commit = (git rev-parse $Commit).Trim()
 # 核对提交确实在远端开发分支历史中。
-git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" | Out-Null
+$refspec = 'refs/heads/' + $branch + ':refs/remotes/origin/' + $branch
+git fetch origin $refspec | Out-Null
 if ($LASTEXITCODE -ne 0) { throw '无法核对远端开发分支' }
 $PSNativeCommandUseErrorActionPreference = $false
 git merge-base --is-ancestor $Commit "refs/remotes/origin/$branch"
