@@ -197,11 +197,17 @@ func TestSyncCredentialRecovery(t *testing.T) {
 			t.Fatalf("更新授权失败或返回了明文凭据，HTTP %d", w.Code)
 		}
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
-			g.mu.Lock()
-			running := g.syncRuns[dir] != nil
-			g.mu.Unlock()
-			if c, err := loadSync(dir); !running && err == nil && len(c.History) == runs {
-				return c
+			// 与写入同步记录的协程共用读写锁，避免 Windows 上轮询打开文件时
+			// 正好阻止原子替换。未取得读锁就稍后重试，仍使用原有超时和断言。
+			if release := g.locks.take("sync/"+dir, false, true); release != nil {
+				g.mu.Lock()
+				running := g.syncRuns[dir] != nil
+				g.mu.Unlock()
+				c, err := loadSync(dir)
+				release()
+				if !running && err == nil && len(c.History) == runs {
+					return c
+				}
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
