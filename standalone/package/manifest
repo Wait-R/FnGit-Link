@@ -1,5 +1,5 @@
 appname=fngateway
-version=0.3.0
+version=0.3.0-1
 disable_authorization_path=true
 display_name="Fn统一网关"
 desc="<p>通过 FN Connect，在外网访问飞牛 NAS 或 Windows 电脑上的本地服务，无需在路由器上逐个开放端口。</p><p><strong>网页与 API</strong><br>为 HTTP 服务生成固定地址，支持 WebSocket。直接粘贴 Docker 映射 8080:80，网关会自动选用宿主机端口 8080。</p><p><strong>TCP 转发</strong><br>将远端服务映射到电脑的本机端口，原有客户端即可连接。网络恢复后，网关会尝试恢复映射。</p><p><strong>按账号分享</strong><br>可将单条连接分享给其他飞牛账号。接收人只能使用，无法修改、删除或转分享。支持限时分享，到期或撤销时会断开对方的连接。</p><p><strong>连接管理</strong><br>按名称、端口或设备搜索，置顶常用连接。查看服务是否响应、实时收发速度和今日流量，并为每条规则单独限速。</p><p><strong>开始使用</strong><br>在飞牛桌面或 Windows 客户端添加端口，保持服务在线。在访问电脑上用自己的飞牛账号登录 Windows 客户端，即可使用自己创建或收到的连接。请保留服务自身的登录验证。</p>"

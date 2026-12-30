@@ -11,6 +11,15 @@ import (
 	"fngitlink/internal/gateway"
 )
 
+func TestUnifiedDiagnosticBuild(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	c, _ := portalClient(t, s, "1000", t.TempDir())
+	result := c.diagnose(t.Context(), "")
+	if !strings.HasPrefix(result, "Fn统一网关 "+gatewayRelease+"  ·") || !strings.Contains(result, "飞牛版本    未报告") || !strings.Contains(result, "全站共享上限") || !strings.Contains(result, "本机 HTTP 下载上限") {
+		t.Fatal("独立客户端版本、飞牛版本或限速范围不正确")
+	}
+}
+
 func TestSiteReport(t *testing.T) {
 	h := http.Header{}
 	h.Set("X-FnGit-Version", "0.4.4-1")

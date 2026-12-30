@@ -1,4 +1,4 @@
-# Fn统一网关 0.3.0
+# Fn统一网关 0.3.0-1
 
 开发者与发布者均为 **Rain**。
 
@@ -10,11 +10,13 @@
 
 **0.3.0**　列表支持搜索、置顶和服务可达性检查。点「···」可改名、查看收发速度与今日流量，或为单条规则限速。分享支持自动到期。Windows 增加一键复制收件号、TCP 空闲端口建议和托盘常用连接。两端都能识别 Docker 映射和本机地址，并在提交前提示端口错误。
 
-建议先核对 FPK 指纹并保留数据升级飞牛端，再退出旧 Windows 客户端并更新。新功能需要配套版本，原有固定地址和授权保留。查看[连接管理与限速说明](docs/Fn统一网关-连接管理.md)。
+**0.3.0-1**　Windows 新建或恢复连接时立即刷新详情。连接诊断显示实际客户端版本，并区分全站共享上限和本机 HTTP 下载上限。已通过 FN Connect 完成同机双实例、两个真实飞牛账号的外网测试。
+
+**飞牛已装 0.3.0 时只需更新 Windows。** 从托盘退出旧程序，使用单独提供的新版 EXE，保留原本机网关端口。更早的飞牛版本请先核对 FPK 指纹并保留数据升级。查看[连接管理与限速说明](docs/Fn统一网关-连接管理.md)。
 
 [使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
 
-在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.3.0-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。默认生成的未签名包仅供本机调试，二进制不入库。已配置飞牛开发者证书时，可参照[签名步骤](docs/HANDOFF.md#开发者署名与证书签名)使用 `-Sign`。
+在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.3.0-1-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。默认生成的未签名包仅供本机调试，二进制不入库。已配置飞牛开发者证书时，可参照[签名步骤](docs/HANDOFF.md#开发者署名与证书签名)使用 `-Sign`。
 
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>

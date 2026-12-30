@@ -40,7 +40,7 @@ try {
     $engine = Join-Path $PSScriptRoot 'build\gateway-engine.exe'
     $desktop = Join-Path $PSScriptRoot 'dist\FnGateway.exe'
     $package = Join-Path $PSScriptRoot "dist\fngateway-$version-x86.fpk"
-    & $go build -buildvcs=false -trimpath -ldflags '-s -w' -o $engine ./cmd/helper
+    & $go build -buildvcs=false -trimpath -ldflags "-s -w -X fngitlink/internal/client.gatewayRelease=$version" -o $engine ./cmd/helper
     New-Item -ItemType Directory -Path "$stage\app\helpers" | Out-Null
     $stagedDesktop = Join-Path $stage 'app\helpers\FnGateway.exe'
     & "$PSScriptRoot/desktop/build-windows.ps1" -Gateway -Engine $engine -OutFile $stagedDesktop -Icon "$stage/ICON_256.PNG"

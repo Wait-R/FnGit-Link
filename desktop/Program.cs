@@ -22,13 +22,13 @@ using System.Security.Cryptography;
 [assembly: AssemblyProduct("Fn统一网关")]
 [assembly: AssemblyCompany("Rain")]
 [assembly: AssemblyDescription("通过 FN Connect 访问和分享本机 HTTP 与 TCP 服务")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.1")]
 [assembly: AssemblyInformationalVersion(FnGit.Program.GatewayVersion)]
 #endif
 
 namespace FnGit {
  internal class Program {
-  internal const string GatewayVersion="0.3.0";
+  internal const string GatewayVersion="0.3.0-1";
 #if UNIFIED
   internal static readonly bool Unified=true;
 #else
@@ -408,6 +408,7 @@ namespace FnGit {
       if(!Program.Unified)await ReadTasks();
       await Diagnose("");
       if(!Label("Report").Text.Contains("本机回环端口"))throw new Exception("诊断报告异常");
+      if(Program.Unified&&!Label("Report").Text.StartsWith("Fn统一网关 "+Program.GatewayVersion+"  ·"))throw new Exception("诊断版本与程序版本不一致");
       foreach(var key in Program.Unified?new[]{"Connection","Map","Diagnostics","Settings"}:new[]{"Connection","Git","Tasks","Map","Diagnostics","Settings"}){
        Select(key);main.Measure(new Size(914,650));main.Arrange(new Rect(0,0,914,650));main.UpdateLayout();
        RenderPreview(key);
