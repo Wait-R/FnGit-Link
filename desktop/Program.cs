@@ -17,8 +17,18 @@ using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 using System.Security.Cryptography;
 
+#if UNIFIED
+[assembly: AssemblyTitle("Fn统一网关")]
+[assembly: AssemblyProduct("Fn统一网关")]
+[assembly: AssemblyCompany("Rain")]
+[assembly: AssemblyDescription("通过 FN Connect 访问和分享本机 HTTP 与 TCP 服务")]
+[assembly: AssemblyFileVersion("0.2.0.3")]
+[assembly: AssemblyInformationalVersion(FnGit.Program.GatewayVersion)]
+#endif
+
 namespace FnGit {
  internal class Program {
+  internal const string GatewayVersion="0.2.0-3";
 #if UNIFIED
   internal static readonly bool Unified=true;
 #else
@@ -301,7 +311,7 @@ namespace FnGit {
     Visible("GitNav",false);Visible("TasksNav",false);Visible("CheckMapping",false);
     Box("Target").Clear();
     Label("MapCaption").Text="端口转发";
-    Label("DesktopVersion").Text="独立版   /   0.2.0-2";
+    Label("DesktopVersion").Text="独立版   /   "+Program.GatewayVersion;
     Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
     Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
     Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和事件流优先。";

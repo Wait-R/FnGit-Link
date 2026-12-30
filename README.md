@@ -1,4 +1,6 @@
-# Fn统一网关 0.2.0-2
+# Fn统一网关 0.2.0-3
+
+开发者与发布者均为 **Rain**。
 
 本分支是独立的 fnOS 和 Windows 端口转发应用。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 保留在 main，应用标识、数据和默认监听端口各自独立。
 
@@ -6,11 +8,11 @@
 - **TCP**　提供端发布指定 TCP 服务，访问端映射到空闲的回环端口，再用对应客户端连接。Windows 登录后可自动启动、重连并恢复映射。
 - **分享**　规则按创建账号隔离，逐条分享给另一飞牛用户，也可撤销。接收人只能使用，不能管理此规则。所有获准的用户都可以自行添加 NAS 上的同一个本机端口，因此需保留服务自身鉴权。
 
-已通过真实飞牛双账号外网互访测试。Windows 0.2.0-2 兼容飞牛端 0.2.0，可在重新分享后确认替换离线映射，继续使用原本机端口。现有用户只需更新 Windows 客户端。
+0.2.0-3 更新了飞牛应用中心的署名和介绍，以及 Windows 客户端的文件属性。要在应用中心看到新资料，请单独核对新版 FPK 的指纹，确认后保留数据升级。已使用 0.2.0-2 的 Windows 用户可继续使用原客户端。
 
 [使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
 
-在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.2.0-2-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。未签名包仅供本机调试，二进制不入库。
+在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.2.0-3-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。默认生成的未签名包仅供本机调试，二进制不入库。已配置飞牛开发者证书时，可参照[签名步骤](docs/HANDOFF.md#开发者署名与证书签名)使用 `-Sign`。
 
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>

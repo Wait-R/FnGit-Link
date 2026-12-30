@@ -35,6 +35,12 @@ def main():
         check(all(actual.get(k) == v for k, v in release.items()), "清单与模板不符")
         check(actual["appname"] == "fngateway" and actual["desktop_applaunchname"] == "fngateway.main",
               "飞牛应用标识不符")
+        check(actual.get("maintainer") == actual.get("distributor") == "Rain",
+              "开发者或发布者署名不符")
+        check(actual.get("display_name") == "Fn统一网关" and
+              all(word in actual.get("desc", "") for word in
+                  ("FN Connect", "HTTP", "WebSocket", "TCP", "按账号分享", "开始使用")),
+              "应用名称或介绍不完整")
         script = read(outer, "cmd/main")
         check(script.startswith(b"#!/bin/bash\n") and b"\r" not in script and
               b'"$bin" --gateway --socket "$sock" --data "$TRIM_PKGVAR/ports"' in script
@@ -69,7 +75,7 @@ def main():
         offset = int.from_bytes(exe[60:64], "little")
         check(exe[:2] == b"MZ" and exe[offset:offset+6] == b"PE\x00\x00\x64\x86", "需要 Windows x64 程序")
         check(exe == windows.read_bytes(), "安装包和本地的 Windows 客户端不一致")
-    print("已核对应用清单、账号向导、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
+    print("已核对应用清单、Rain 署名和介绍、账号向导、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
     for path in (package, windows):
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 

@@ -1,8 +1,14 @@
-# Fn统一网关 · 0.2.0-2 开发交接
+# Fn统一网关 · 0.2.0-3 开发交接
 
 仅在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 继续开发。独立应用基于 `557b2ec` 的 0.1.0，旧版 FnGit Link 留在 [main](https://github.com/Wait-R/FnGit-Link/tree/main)。不执行旧仓库的迁移、同步或安装命令。[使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md)
 
-## 0.2.0-2 真实双账号联测
+## 0.2.0-3 应用中心资料
+
+旧版应用中心将开发者显示为 FnGit，介绍没有说明访问端的使用方式。独立包 `standalone/package/manifest` 现将开发者和发布者都设为 Rain。介绍使用简单 HTML 分段，说明网页与 API、TCP、分享权限和首次使用步骤。查看新资料需要升级飞牛端。应用标识仍为 `fngateway`，桌面入口、账号绑定、转发协议与数据目录不变。
+
+仅独立版 Windows 构建写入公司名 Rain、产品名 Fn统一网关、产品版本 0.2.0-3 和文件版本 0.2.0.3。下次升级同步修改清单、`desktop/Program.cs` 的版本和 `internal/client/desktop_windows_test.go` 中的版本。脚本在打包前检查 EXE 属性，`standalone/verify.py` 在打包后检查 FPK 署名、介绍及内置 EXE。一并核对[验收记录](Fn统一网关-验收记录.md)中的待测项。
+
+## 0.2.0-2 真实双账号联测（历史）
 
 飞牛 0.2.0 与 Windows 0.2.0-1 已完成真实双账号、同机双实例外网互访。Windows 0.2.0-2 继续兼容现有飞牛端，修复了重新分享时旧映射占用原端口的问题。飞牛后端、配置格式和网络协议未改变。现有用户可直接更新 Windows 客户端。新的未签名 FPK 仅在需要更新内置下载时使用，安装前另行核对指纹并由用户确认。
 

@@ -44,6 +44,10 @@ try {
     New-Item -ItemType Directory -Path "$stage\app\helpers" | Out-Null
     $stagedDesktop = Join-Path $stage 'app\helpers\FnGateway.exe'
     & "$PSScriptRoot/desktop/build-windows.ps1" -Gateway -Engine $engine -OutFile $stagedDesktop -Icon "$stage/ICON_256.PNG"
+    $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($stagedDesktop)
+    if ($info.CompanyName -cne 'Rain' -or $info.ProductName -cne 'Fn统一网关' -or $info.ProductVersion -cne $version) {
+        throw 'Windows 客户端署名、应用名称或版本与发布信息不符'
+    }
     $env:GOOS='linux'
     & $go build -buildvcs=false -trimpath -ldflags "-s -w -X main.release=$version" -o "$stage\app\fngateway" ./cmd/nas
     Push-Location -LiteralPath $stage
