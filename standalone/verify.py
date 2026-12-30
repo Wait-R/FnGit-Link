@@ -1,0 +1,70 @@
+"""只读核对本机生成的独立版 FPK 与配套 Windows 客户端，始终在内存中读包。"""
+
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+
+
+def check(ok, message):
+    if not ok:
+        raise SystemExit("核对失败，" + message)
+
+
+def read(archive, name):
+    members = [m for m in archive if m.name == name]
+    check(len(members) == 1 and members[0].isfile(), "缺失或重复的文件 " + name)
+    with archive.extractfile(members[0]) as stream:
+        return stream.read()
+
+
+def manifest(text):
+    return {k.strip(): v.strip().strip('"') for k, v in
+            (line.split("=", 1) for line in text.splitlines() if "=" in line)}
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    dist = here.parent / "dist"
+    release = manifest((here / "package/manifest").read_text("utf-8"))
+    package = dist / ("fngateway-" + release["version"] + "-x86.fpk")
+    windows = dist / "FnGateway.exe"
+    with tarfile.open(package) as outer:
+        actual = manifest(read(outer, "manifest").decode())
+        check(all(actual.get(k) == v for k, v in release.items()), "清单与模板不符")
+        check(actual["appname"] == "fngateway" and actual["desktop_applaunchname"] == "fngateway.main",
+              "飞牛应用标识不符")
+        script = read(outer, "cmd/main")
+        check(script.startswith(b"#!/bin/bash\n") and b"\r" not in script and
+              b'"$bin" --gateway --socket "$sock" --data "$TRIM_PKGVAR/ports"' in script
+              and b"fngitlink" not in script, "启动脚本或数据目录不符")
+        rights = json.loads(read(outer, "config/privilege"))
+        check(rights["defaults"]["run-as"] == "package" and
+              rights["username"] == rights["groupname"] == "fngateway", "包用户不符")
+        check(json.loads(read(outer, "config/resource")) == {}, "存在额外资源申请")
+        data = read(outer, "app.tgz")
+        marks = [read(outer, name) for name in ("ICON.PNG", "ICON_256.PNG")]
+    with tarfile.open(fileobj=io.BytesIO(data)) as app:
+        allowed = {"fngateway", "helpers/FnGateway.exe", "ui/config",
+                   "ui/images/icon_64.png", "ui/images/icon_256.png",
+                   "config/privilege", "config/resource"}
+        check(all(m.isdir() or m.isfile() and m.name in allowed for m in app),
+              "应用目录中存在其他文件")
+        ui = json.loads(read(app, "ui/config"))[".url"]["fngateway.main"]
+        check(ui["gatewaySocket"] == "app.sock" and ui["gatewayPrefix"] == "/app/fngateway"
+              and ui["url"] == "/app/fngateway/" and ui["allUsers"] is False, "桌面入口不符")
+        check(marks == [read(app, "ui/images/icon_%d.png" % size) for size in (64, 256)], "桌面图标不符")
+        elf = read(app, "fngateway")
+        check(elf.startswith(b"\x7fELF\x02\x01") and elf[18:20] == b"\x3e\x00", "需要 Linux x86-64 程序")
+        exe = read(app, "helpers/FnGateway.exe")
+        offset = int.from_bytes(exe[60:64], "little")
+        check(exe[:2] == b"MZ" and exe[offset:offset+6] == b"PE\x00\x00\x64\x86", "需要 Windows x64 程序")
+        check(exe == windows.read_bytes(), "安装包和本地的 Windows 客户端不一致")
+    print("已核对应用清单、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
+    for path in (package, windows):
+        print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
+
+
+if __name__ == "__main__":
+    main()

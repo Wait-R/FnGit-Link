@@ -23,6 +23,19 @@
 - `TestUnifiedSharedRate` 使用飞牛和电脑两个提供端，每端响应 192 KiB，各自前 32 KiB 优先，剩余 320 KiB 共用 160 KiB/s 上限。本机一次采样总耗时 2.262 秒，传输中的模拟模型事件耗时 4 毫秒。它只验证调度行为，不能据此推算外网延迟。
 - `TestUnifiedAccess` 同时发起 12 个相同发布请求，只有一次成功。验证跨站写入、重复身份头、非管理员发布或限速修改、旧仓库路由均被拒绝。降权账号看不到原有飞牛端口，损坏配置不会被新写入覆盖。
 
+## 0.1.0 本机出包检查
+
+源码基线 `1a3e1c0`。本次全量 Go 测试、内部包竞态检测、模块校验、Windows 和 Linux 目标静态检查、WebView2 独立桌面验收、JS 和 Bash 语法检查通过。官方 fnpack 以未签名方式完成本机构建。
+
+`python -B standalone/verify.py` 通过。FPK 清单、脚本、权限、桌面配置与图标已核对。程序为 Linux x86-64，内置的 Windows x64 客户端与本机 EXE 逐字节一致。以下指纹仅对本次实际生成的两个文件有效，重新构建后以新指纹为准。二进制不入库。
+
+| 本机文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `fngateway-0.1.0-x86.fpk` | 8155858 | `78dd51ca0f52c5ae307b53e968d36e797ce50eb9aee1e5c46cef31041cfa8325` |
+| `FnGateway.exe` | 8867840 | `55432b16fffaeac6b654377449f4b9af2e1df7c280645e7e4f356943710446e6` |
+
+从项目目录运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\fngateway-0.1.0-x86.fpk,.\dist\FnGateway.exe` 可独立复核。
+
 ## 待实机验收
 
 用户核对安装包指纹并确认后，再检查 fnOS 桌面图标、登录权限、实际 FN Connect 通道、NAS 重启持久性和两台异网电脑互访。只使用独立的 HTTP 测试服务。不要发布系统管理端口或更改旧应用。

@@ -16,6 +16,12 @@
 - `desktop/build-windows.ps1 -Gateway` 定义独立版开关。桌面通过 `cmd/helper -desktop -gateway` 启动本机进程。该模式按白名单处理操作，不接入仓库和附件队列。Windows 登录、组件和端口配置保存在 `%LOCALAPPDATA%\FnGateway`，自启动项按产品和端口分开。
 - 构建后运行 `go test -tags desktoptest ./internal/client -run '^TestUnifiedWindowsDesktop$' -count=1 -timeout 3m`。临时 WebView2 配置在本机模拟 fnOS 入口，测试页面使用 `internal/client/testdata/portal.html`。可加环境变量 `FNGIT_RENDER_TEST=1` 导出预览到 `dist`，不提交图片。所有真实登录需由用户完成。
 
+## 出包核对
+
+本次功能基线为 `1a3e1c0`。完成构建后运行 `python -B standalone/verify.py`，通过 Python 3 标准库在内存中检查 FPK 清单、应用权限、入口、图标、Linux 和 Windows 架构、包内外 EXE 内容，输出 SHA-256。重建后必须重新核对指纹。此检查无法替代 fnOS 真机安装。
+
+最后执行 `go mod verify`、`go vet ./...`、`go test ./... -count=1 -timeout 8m`、`go test -race ./internal/... -count=1 -timeout 9m` 和上面的桌面自检。用 Linux amd64 目标另查 `go vet ./cmd/nas ./internal/...`。只能向 `fn-gateway` 推送独立应用源码及文档，保留 `main`。未签名安装包只供本机调试，用户单独核验、确认前不安装。
+
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
 
