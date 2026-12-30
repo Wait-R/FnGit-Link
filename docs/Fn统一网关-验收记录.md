@@ -1,4 +1,41 @@
-# Fn统一网关 · 0.3.0-2 Windows 菜单验收
+# Fn统一网关 · 验收记录
+
+## 0.3.1 本机验收（2026-12-30）
+
+**范围**：本机 Windows x64、Go 1.26.12、Node.js 24、PowerShell 7.3、.NET Framework 4.x 编译器、WebView2 SDK 1.0.2903.40、官方 fnpack 1.3.4。使用临时目录、回环服务和本地 httptest 模拟 GitHub Releases 与测试密钥；**未访问真实 GitHub、未登录真实 NAS、未安装 0.3.1 FPK、未创建任何标签或 Release、未发布二进制**。用户飞牛端仍为 0.3.0，本机日常客户端未被替换。
+
+### 最终本机构建产物（未签名，仅本次构建有效）
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `FnGateway.exe` / `FnGateway-0.3.1-windows-x64.exe` | 9275392 | `86aec2ceaf87611945f6abb3c01c4046b4a1c4da9b3fdb96fce92f0d379916e5` |
+| `fngateway-0.3.1-x86.fpk` | 8452852 | `0bb0e4a4c2349897e21eefc398740e6cbfd23b9366d5733011fc7e0b1ef52e01` |
+
+`python -B -X utf8 standalone/verify.py` 通过：FPK 内嵌 EXE 与记录的指定内置客户端逐字节一致，内置客户端版本 0.3.1 与飞牛端版本 0.3.1 分别记录；应用清单、Rain 署名、介绍、账号向导、启动脚本、权限、桌面入口、图标、Linux x86-64 与 Windows x64 架构均符合预期。产物未签名，重新构建后摘要会变化；0.3.1 FPK 需用户核对指纹并确认后保留数据升级。
+
+### 自动化与模拟更新结果
+
+| 类别 | 结果 |
+| --- | --- |
+| 发布模块 `internal/release` | 通过：版本数值比较（0.3.0-10 > 0.3.0-2、0.3.1 > 0.3.0-99、缺省修订为 0）；清单签名验证、篡改原始字节/错误密钥/错误版本/非法字段均拒绝；PE x64 检查；GitHub 匿名源仅 HTTPS 与可信域名、拒绝带参数 URL 与未授权重定向、跳转次数限制、大小限制；分页筛选排除其他产品标签/草稿/预发布/缺少附件，坏签名/错误平台/大小不一致被忽略并计入警告；304 条件请求、并发限流/配额耗尽解析、超时取消。 |
+| 飞牛订阅缓存 `TestDesktopUpdates*`（6 项） | 通过：内置 0.3.0-2 + 飞牛端 0.3.1 + 推荐 0.3.1-10 三种版本分离，界面与诊断保持飞牛 0.3.1；最高兼容版本选择、不兼容最新版提示保留最高兼容版；保留最近两个已验证缓存+内置包、旧缓存清理与历史下载；断网重启缓存仍可用、重启复验发现损坏缓存自动回退上一缓存并移除损坏目录；普通账号 403/登录 401、管理员设置校验与持久化、关闭自动下载时发现但不缓存、手动缓存切换；下载摘要不符被拒且内置包仍可下载、修复后重试成功、ETag 304、429 限流保留可用包并退避；6 路并发检查合并为 1 次 GitHub 请求、后台循环失败退避重试后成功、取消后停止；6 MiB 旧包慢速下载期间清理延后且内容完整，结束后清理；运行期缓存文件被替换时 503 并回退有效缓存；全部缓存移除后回退内置包。 |
+| Windows 引擎 `TestUpdate*`（14 项） | 通过：设置默认值与持久化；选择最高版本、不降级、同版本不更新、预发布/草稿/其他标签排除；自动下载开关；下载 SHA-256/大小/PE x64 校验，损坏或取消保留旧状态并可重试；304/限流/500 保留旧状态与中文错误；并发检查单飞；重启后重新验证 staged 目录与设置/状态/结果；update-prepare 复验与旧包与新候选不一致保护；InstallResult 小写 JSON 键；HTTP 长连接与 TCP 回显期间活动连接计数 >0，结束后归 0。 |
+| 桌面自检 `TestUnifiedWindowsDesktop` | 通过（22.58 秒，最终一份构建为 22.9 秒）：用 WebView2 加载真实新门户页面与模拟网关，点击「Windows 客户端」新下载弹窗（版本、飞牛备用下载链接、打开「文件校验信息」显示 64 位 SHA-256），以及原有登录恢复、端口校验、搜索、置顶、更多操作定位与刷新、托盘、服务检查、改名、流量、限时授权、TCP 推荐/映射、网页代理与备用通道恢复；新增 TestUpdates 在不联网情况下核对 13 个更新控件、发现新版本/下载进度/已回退/无更新横幅与设置状态显示。 |
+| 连续替换/回退模拟 `desktop/test-update-apply.ps1` | 8/8 通过：替换成功（目标字节=新文件、result.json 小写键、备份/plan/ready 清理、Args 含空格/引号/尾反斜杠/空参数保留、哨兵配置未改）；启动立即失败回退（旧字节恢复、旧版重新启动并收到原 Args）；WaitMS 超时回退（新进程被结束、旧版恢复重启）；目标被 FileShare.None 占用拒绝替换且原目标不变；目标只读拒绝；SHA 不符、缺失 staged、大小不符均拒绝且原目标不变。 |
+| 全量回归 | `go vet ./...`、`go vet -tags desktoptest ./internal/client`、`node --check internal/gateway/portal.js`、`node --check internal/gateway/pairing.js` 均通过。`go test ./... -count=1` 通过（internal/client 约 89s、gateway 约 20s、link、release）。`go test -race ./internal/gateway -run '^TestDesktopUpdates|^TestUnified'`、`go test -race ./internal/client -run '^TestUpdate'`、`go test -race ./internal/release` 均通过。Linux amd64 目标关闭 CGO 的 `go vet ./cmd/nas ./internal/...` 通过。 |
+| 打包与安装包校验 | `./build-gateway.ps1` 通过（先经 `./build-windows-gateway.ps1` 仅构建 Windows 0.3.1，再嵌入 FPK）；`python -B -X utf8 standalone/verify.py` 通过。本地签名探针：以生产私钥对 0.3.1 EXE 生成 update.json + update.json.sig + SHA256SUMS.txt，并用内置生产公钥验证通过（探针在 .tools 忽略目录，未上传）。 |
+| 发布脚本保护 | `release-windows.ps1` 默认不发布，仅在显式 `-Publish` 时检查远端仓库/分支/已推送提交/标签与发布不存在后用 gh 创建 Release，并拒绝覆盖；本轮未执行 `-Publish`。 |
+
+### 尚未覆盖 / 真实环境待验收
+
+- 未在真实 GitHub 上创建 `gateway-windows-v0.3.1` 标签或 Release，未上传 EXE；真实 GitHub 匿名限流、真实 2 Mbps 上行与 FN Connect 下的订阅/下载未实测。
+- 未在 NAS 安装 0.3.1 FPK；飞牛 0.3.0 的真实升级保留数据、0.3.1 桌面新下载弹窗实机行为待用户核对 FPK 指纹后确认。
+- 未在真实网络完成 Windows 发现新版本→自动下载→活动连接等待/用户确认→一键更新→新版启动→配置/自启动/端口/映射保留的完整链路；多实例共用 EXE 的进程枚举分支、真实启动失败回退、断电/崩溃恢复仅通过隔离脚本与代码路径验证。
+- 未验证真实证书签名（Windows Authenticode、FPK 证书签名）与正式发布范围；当前为本地未签名构建。
+
+---
+
+## 0.3.0-2 Windows 菜单验收
 
 2026-12-30，在本机双屏 Windows 环境使用隔离测试窗口、合成连接和本机模拟飞牛服务。未访问真实 NAS，未更换日常运行的客户端。
 

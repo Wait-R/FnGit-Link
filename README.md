@@ -1,24 +1,42 @@
-# Fn统一网关 0.3.0-2
+# Fn统一网关 0.3.1
 
 开发者与发布者均为 **Rain**。
 
 本分支是独立的 fnOS 和 Windows 端口转发应用。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 保留在 main，应用标识、数据和默认监听端口各自独立。
 
-- **网页**　在 fnOS 桌面窗口或 Windows 客户端填本机端口，另一台电脑登录同一飞牛账号后打开固定地址。支持 HTTP 和 WebSocket。可直接粘贴 Docker 映射，`8080:80` 采用宿主机端口 `8080`。
+- **网页**　在 fnOS 桌面窗口或 Windows 客户端填本机端口，另一台电脑登录同一飞牛账号后打开固定地址。支持 HTTP 和 WebSocket。可直接粘贴 Docker 映射，8080:80 采用宿主机端口 8080。
 - **TCP**　提供端发布指定 TCP 服务，访问端映射到空闲的回环端口，再用对应客户端连接。Windows 登录后可自动启动、重连并恢复映射。
 - **分享**　规则按创建账号隔离，逐条分享给另一飞牛用户，也可撤销。接收人只能使用，不能管理此规则。所有获准的用户都可以自行添加 NAS 上的同一个本机端口，因此需保留服务自身鉴权。
 
-**0.3.0**　列表支持搜索、置顶和服务可达性检查。点「···」可改名、查看收发速度与今日流量，或为单条规则限速。分享支持自动到期。Windows 增加一键复制收件号、TCP 空闲端口建议和托盘常用连接。两端都能识别 Docker 映射和本机地址，并在提交前提示端口错误。
+**0.3.1 独立发布与自动更新**
 
-**0.3.0-1**　Windows 新建或恢复连接时立即刷新详情。连接诊断显示实际客户端版本，并区分全站共享上限和本机 HTTP 下载上限。已通过 FN Connect 完成同机双实例、两个真实飞牛账号的外网测试。
+- 飞牛端与 Windows 客户端版本独立管理：飞牛端显示自己的版本（0.3.1），客户端下载页显示按 GitHub Releases 验证得到的推荐版本；FPK 内置客户端另记为内置基础包，三者互不覆盖。
+- Windows 可独立构建与发布：执行 build-windows-gateway.ps1 只生成 Windows 客户端；正式资产为 FnGateway-<版本>-windows-x64.exe、update.json、update.json.sig、SHA256SUMS.txt，标签为 gateway-windows-v<版本>。发布清单用 Ed25519 签名，发布脚本默认只生成并校验本地清单，不上传。
+- 飞牛自动订阅：启动及约每 30 分钟检查一次 GitHub Releases（可手动刷新，支持 ETag 条件请求、限流退避、失败保留缓存）。只接受 Wait-R/FnGit-Link 中以 gateway-windows-v 开头、附件完整且签名与摘要均通过的正式版本；按数值版本比较（0.3.1-10 高于 0.3.1-2）。不兼容当前飞牛端的新版会提示所需飞牛版本，并继续推荐最高兼容版本。
+- 缓存与回退：验证通过的安装包放在应用数据目录 desktop-updates 中（先写临时文件再原子切换）；保留最近两个已验证缓存版本与内置基础包，下载进行中的旧文件不会被清理。重启重新核对缓存；损坏、签名错误、断网或限流时回退到有效缓存、内置包或继续提供原可用版本。
+- 下载页：「Windows 客户端」窗口展示推荐版本、大小、更新说明、校验信息、历史版本；提供 GitHub 直连与飞牛备用下载（2 Mbps 上行时外网优先 GitHub，避免占用 NAS 上行）。订阅设置、手动检查与手动缓存仅安装管理账号可操作；普通登录用户可查看与下载。
+- Windows 自动更新：引擎通过同一份签名清单检查、下载并暂存，桌面端在左下方提示发现新版本，偏好设置中有自动检查、自动下载、自动安装、仅接收稳定版本、有活动连接时延迟更新、更新失败自动回退六项选项。点击「立即更新」后经 update-prepare 复验，保留启动参数、配置目录、自启动项、端口与映射；检测到活动 HTTP/WebSocket/TCP 连接时默认等待空闲或由用户确认立即更新；同一程序文件的另一实例会阻止替换；新版本启动失败或超时自动恢复旧 EXE 并重新启动。
+- 0.3.0 客户端与现有转发、账号、分享、限速协议保持兼容。本次不改变连接管理协议。
 
-**0.3.0-2**　修复 Windows「更多操作」菜单随后台刷新跳到别处的问题。菜单靠齐「···」按钮的右边缘，屏幕下方空间不足时向上展开。
+**升级提示**　飞牛端 0.3.1 FPK 与 Windows 客户端仍为本机未签名构建，需由用户逐包核对[验收记录](docs/Fn统一网关-验收记录.md)中的指纹并确认安装。已安装飞牛 0.3.0 的用户可继续手动更新 Windows 客户端；要获得自动订阅与下载页更新，需保留数据升级一次 0.3.1 FPK。以后仅 Windows 变化时无需重打 FPK。正式公开发布安装包前需确认发布范围与签名安排。
 
-**飞牛已装 0.3.0 或 0.3.0-1 时只需更新 Windows。** 从托盘退出旧程序，使用单独提供的新版 EXE，保留原本机网关端口。更早的飞牛版本请先核对 FPK 指纹并保留数据升级。查看[连接管理与限速说明](docs/Fn统一网关-连接管理.md)。
+[使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md) · [连接管理与限速说明](docs/Fn统一网关-连接管理.md) · [客户端独立发布计划](docs/Fn统一网关-客户端独立发布计划.md)
 
-[使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
+## 构建、发布与本机校验
 
-在已配置好依赖的 PowerShell 7.3 及以上环境运行 `./build-gateway.ps1`。产物为 `dist/fngateway-0.3.0-2-x86.fpk` 和 `dist/FnGateway.exe`，FPK 已内置配套 Windows 程序。运行 `python -B standalone/verify.py` 核对清单和指纹。默认生成的未签名包仅供本机调试，二进制不入库。已配置飞牛开发者证书时，可参照[签名步骤](docs/HANDOFF.md#开发者署名与证书签名)使用 `-Sign`。
+Windows x64 需要 Go 1.26.12、Node.js 24+、.NET Framework 4.x 编译器、PowerShell 7.3+、WebView2 SDK 1.0.2903.40；完整 FPK 还需要官方 fnpack（Windows 独立构建不需要 fnpack）。设置 FNGIT_WEBVIEW_SDK 指向 SDK 根目录。
+
+~~~powershell
+./build-windows-gateway.ps1            # 仅构建 Windows 客户端（版本取 standalone/windows-version.txt）
+./build-gateway.ps1                    # 完整构建：飞牛 FPK + 内置 Windows 客户端（支持 -Fnpack、-Sign、-BuiltinExe）
+python -B -X utf8 standalone/verify.py # 核对清单、内置客户端版本、摘要与指定内置包
+./release-windows.ps1 -NotesFile notes.txt -MinFnOS 0.3.0   # 只构建（如需要）、签名并验证本地发布清单，不上传
+./release-windows.ps1 -NotesFile notes.txt -Publish         # 用户确认范围与签名安排后，显式创建 GitHub Release
+~~~
+
+- 飞牛端版本在 standalone/package/manifest；Windows 客户端版本在 standalone/windows-version.txt。升级 Windows 版本只需改后者并重新构建/发布；FPK 的飞牛端版本由其清单单独控制。
+- 发布清单由内嵌 Ed25519 可信公钥验证，公钥位于 internal/release/trusted_ed25519.pub。签名私钥不入库，默认从 .tools/release-key/ed25519.key 读取（可用 -KeyFile 指定仓库外位置）；私钥遗失后无法再签发被旧版本认可的更新，更换公钥须同时重建并升级飞牛端与 Windows 客户端。发布脚本不读取或上传 GitHub 令牌，-Publish 仅在已登录的 gh CLI 环境中显式执行，并拒绝覆盖已有标签或发布。
+- 产物位于 dist：fngateway-<飞牛版本>-x86.fpk、FnGateway.exe（即当前内置客户端）、windows/<Windows 版本>/FnGateway-<版本>-windows-x64.exe；dist 与 .tools 均被忽略，不入库。未签名构建仅供本机调试；若需发布同一版本，请使用与 FPK 内置客户端逐字节一致的 EXE，或在单独重建后用新的 Windows 版本号发布（同版本不同摘要会被订阅端拒绝）。
 
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
