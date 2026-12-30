@@ -301,7 +301,7 @@ namespace FnGit {
     Visible("GitNav",false);Visible("TasksNav",false);Visible("CheckMapping",false);
     Box("Target").Clear();
     Label("MapCaption").Text="端口转发";
-    Label("DesktopVersion").Text="独立版   /   0.2.0-1";
+    Label("DesktopVersion").Text="独立版   /   0.2.0-2";
     Label("MapHint").Text="填写 Windows 本机 HTTP 端口，共享该端口的所有路径。请保留服务自身的登录或密钥。";
     Label("DiagnosticHint").Text="检查本机网关和飞牛通道，查看延迟、收发速度和最近一次异常。";
     Label("RateTip").Text="普通响应超过 32 KiB 后共享限速。网页小请求和事件流优先。";

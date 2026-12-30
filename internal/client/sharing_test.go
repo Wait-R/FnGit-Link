@@ -353,3 +353,119 @@ func TestUnifiedSharedTCPReconnect(t *testing.T) {
 		t.Fatal("解除离线映射失败")
 	}
 }
+
+// 授权撤销后用户仍保留原本机端口。重新分享会生成新标识，必须显式确认替换。
+func TestUnifiedReplaceOfflineMapping(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
+	defer app.Close()
+	changePort(t, s, "1001", fmt.Sprintf(`{"Action":"add","Port":%d,"TCP":true}`, app.Listener.Addr().(*net.TCPAddr).Port), 200)
+	_, owner := portalClient(t, s, "1001", t.TempDir())
+	guest, base := portalClient(t, s, "1002", t.TempDir())
+	source := serviceList(t, owner).Forwards[0].ID
+	grant := func() string {
+		shareAction(t, s, "1001", "share", source, "#1002", 200)
+		for _, row := range serviceList(t, base).Forwards {
+			if row.Online && row.SharedBy != "" {
+				return row.ID
+			}
+		}
+		t.Fatal("未收到新分享")
+		return ""
+	}
+	revoke := func(key string) { shareAction(t, s, "1001", "revoke", key, "", 200) }
+	previous := grant()
+	port := freePort(t)
+	st := serviceList(t, base)
+	apply := func(id, replace string, gen uint64, want int) Status {
+		return operate(t, base, fmt.Sprintf(`{"action":"map-port","id":%q,"port":%d,"generation":%d,"replaceID":%q}`, id, port, gen, replace), want)
+	}
+	if !apply(previous, "", st.Generation, 200).Forwards[0].Bound {
+		t.Fatal("未监听原映射")
+	}
+	revoke(previous)
+	id := grant()
+	if id == previous {
+		t.Fatal("授权标识复用")
+	}
+	// 取消、使用过期的窗口或错误标识，都不能改变本机端口设置。
+	apply(id, "", st.Generation, 400)
+	apply(id, previous, st.Generation+1, 400)
+	apply(id, id, st.Generation, 400)
+	apply(id, strings.Repeat("C", 26), st.Generation, 400)
+	// 本地列表还显示在线，但对方在确认前撤销了新授权。
+	revoke(id)
+	apply(id, previous, st.Generation, 400)
+	id = grant()
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	occupied, err := net.Listen("tcp4", addr)
+	must(t, err)
+	defer occupied.Close()
+	apply(id, previous, st.Generation, 400)
+	must(t, occupied.Close())
+	assertMapping := func(key string, bound bool) {
+		t.Helper()
+		count := 0
+		for _, row := range serviceList(t, base).Forwards {
+			if row.MappedPort != 0 {
+				count++
+				if row.ID != key || row.MappedPort != port || row.Bound != bound {
+					t.Fatal("映射不符")
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("期待一条映射，得到 %d 条", count)
+		}
+	}
+	assertMapping(previous, false)
+	apply(id, previous, st.Generation, 200)
+	assertMapping(id, true)
+	operate(t, base, `{"action":"disconnect"}`, 200)
+	connectTestPeer(t, guest, base, s.URL, "1002", nil)
+	assertMapping(id, true)
+	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	r, e := client.Get("http://" + addr + "/")
+	must(t, e)
+	defer r.Body.Close()
+	data, e := io.ReadAll(r.Body)
+	must(t, e)
+	if string(data) != "ok" {
+		t.Fatal("替换后原端口不通")
+	}
+}
+
+// 占用相同端口的旧服务在弹窗期间恢复时，以最新的飞牛目录为准。
+func TestUnifiedReplaceChecksLiveDirectory(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	_, base := portalClient(t, s, "1001", t.TempDir())
+	a, b := httptest.NewServer(http.NotFoundHandler()), httptest.NewServer(http.NotFoundHandler())
+	defer a.Close()
+	defer b.Close()
+	for _, app := range []*httptest.Server{a, b} {
+		changePort(t, s, "1001", fmt.Sprintf(`{"Action":"add","Port":%d,"TCP":true}`, app.Listener.Addr().(*net.TCPAddr).Port), 200)
+	}
+	st := serviceList(t, base)
+	original, next := st.Forwards[0].ID, st.Forwards[1].ID
+	port := freePort(t)
+	apply := func(id, replace string, code int) {
+		operate(t, base, fmt.Sprintf(`{"action":"map-port","id":%q,"port":%d,"generation":%d,"replaceID":%q}`, id, port, st.Generation, replace), code)
+	}
+	apply(original, "", 200)
+	apply(next, original, 400)
+	toggle := func(enable bool) {
+		changePort(t, s, "1001", fmt.Sprintf(`{"action":"toggle","id":%q,"enabled":%t}`, original, enable), 200)
+	}
+	toggle(false)
+	if rows := serviceList(t, base).Forwards; len(rows) != 2 || rows[1].Bound {
+		t.Fatal("暂停未释放监听")
+	}
+	toggle(true)
+	apply(next, original, 400)
+	for _, row := range serviceList(t, base).Forwards {
+		if row.ID == original && row.Bound && row.MappedPort == port {
+			return
+		}
+	}
+	t.Fatal("重上线的服务未保留原端口")
+}

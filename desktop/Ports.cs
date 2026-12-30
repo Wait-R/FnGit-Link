@@ -45,12 +45,12 @@ namespace FnGit {
     if(!state.Ready)return;
     long gen=state.Generation;
     string list=String.Join("\n",Array.ConvertAll(state.Devices??new GatewayDevice[0],v=>v.Name+"  ·  "+v.Services+" 个端口"));
-    InputWindow("账号与设备","飞牛账号  "+state.Username+"     收件号  #"+state.AccountID+"\n可以让对方用账号名或收件号分享。\n\n"+list,"本机名称",state.DeviceName,"保存",async v=>Render(await Api(new{action="device-name",Generation=gen,Name=v})));
+    InputWindow("账号与设备","飞牛账号  "+state.Username+"     收件号  #"+state.AccountID+"\n可以让对方用账号名或收件号分享。\n\n"+list,"本机名称",state.DeviceName,"保存",async (win,v)=>Render(await Api(new{action="device-name",Generation=gen,Name=v})));
    };
    PortPreview();
   }
 
-  void InputWindow(string title,string hint,string label,string value,string ok,Func<string,Task> submit){
+  void InputWindow(string title,string hint,string label,string value,string ok,Func<Window,string,Task> submit){
    var box=new StackPanel{Margin=new Thickness(24)};
    var win=new Window{Owner=main,Title=title,Background=Color("#FFFFFF"),Width=435,MaxHeight=520,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=main.FontFamily,FontSize=14,Content=new ScrollViewer{Content=box,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
    box.Children.Add(new TextBlock{Text=hint,Foreground=Color("#4A6079"),TextWrapping=TextWrapping.Wrap,LineHeight=23});
@@ -65,7 +65,7 @@ namespace FnGit {
    actions.Children.Add(cancel);actions.Children.Add(save);box.Children.Add(actions);
    save.Click+=async(s,e)=>{
     save.IsEnabled=false;cancel.IsEnabled=false;
-    try{await submit(input.Text.Trim());if(win.IsVisible)win.DialogResult=true;}
+    try{await submit(win,input.Text.Trim());if(win.IsVisible)win.DialogResult=true;}
     catch(Exception ex){error.Text=ex.GetBaseException().Message;}
     finally{save.IsEnabled=cancel.IsEnabled=true;}
    };
@@ -73,16 +73,26 @@ namespace FnGit {
   }
 
   void SharePort(Forward item,long gen){
-   InputWindow("分享连接","分享「"+item.Name+"」后，对方可使用整个端口，但无法修改、删除或再次分享这条规则。请对方先打开一次网关。","对方的飞牛登录名或 #UID","","确认分享",async v=>{
+   InputWindow("分享连接","分享「"+item.Name+"」后，对方可使用整个端口，但无法修改、删除或再次分享这条规则。请对方先打开一次网关。","对方的飞牛登录名或 #UID","","确认分享",async (win,v)=>{
     if(v=="")throw new Exception("请填写接收账号。");
     var result=await Api(new{action="share",ID=item.ID,Target=v,Generation=gen});
     portTab="Sent";Render(result);
    });
   }
   void MapPort(Forward item,long gen){
-   InputWindow("映射到这台电脑","选择一个空闲端口访问「"+item.Name+"」。例如填入 13000 后，使用对应客户端连接 127.0.0.1:13000。","访问电脑上的本机端口",item.MappedPort>0?item.MappedPort.ToString():"","保存映射",async v=>{
+   InputWindow("映射到这台电脑","选择一个空闲端口访问「"+item.Name+"」。例如填入 13000 后，使用对应客户端连接 127.0.0.1:13000。","访问电脑上的本机端口",item.MappedPort>0?item.MappedPort.ToString():"","保存映射",async (win,v)=>{
     int n;if(!int.TryParse(v,out n)||n<1||n>65535)throw new Exception("请输入 1 至 65535 之间的端口。");
-    var reply=await Api(new{action="map-port",ID=item.ID,Port=n,Generation=gen});
+    if(gen!=state.Generation||!state.Online)throw new Exception("当前连接已变化，请刷新后再试。");
+    var previous=Array.Find(state.Forwards??new Forward[0],f=>f.ID!=item.ID&&f.MappedPort==n);
+    string replaceID="";
+    if(previous!=null){
+     if(previous.Bound||previous.Online)throw new Exception("这个端口已分配给在线连接，请改用其他端口。");
+     string warning="本机端口 "+n+" 为一条离线连接保留。要将它改为访问「"+item.Name+"」吗？\n\n原连接以后不会再自动使用此端口。只替换这台电脑上的映射。";
+     if(MessageBox.Show(win,warning,"替换离线映射",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
+      throw new Exception("已保留原映射。你也可以选择其他空闲端口。");
+     replaceID=previous.ID;
+    }
+    var reply=await Api(new{action="map-port",ID=item.ID,Port=n,Generation=gen,ReplaceID=replaceID});
     portTab="Mapped";Render(reply);
     Label("Message").Text="已在本机监听 127.0.0.1:"+n;
    });
@@ -161,7 +171,7 @@ namespace FnGit {
      }else{
       string endpoint="127.0.0.1:"+item.MappedPort;
       if(item.MappedPort>0){
-       text="TCP  ·  "+endpoint+(item.Bound?"   ·   已映射":"   ·   未监听");
+       text="TCP  ·  "+endpoint+(item.Bound?"   ·   已映射":item.Online?"   ·   未监听":"   ·   已离线，保留端口");
        if(item.Bound)ops.Children.Add(PortAction("复制地址",()=>Copy(endpoint),true));
        Option(menu,"解除映射",async()=>await Guard(async()=>Render(await Api(new{action="map-port",ID=item.ID,Port=0,Generation=gen}))));
       }

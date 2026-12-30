@@ -191,11 +191,11 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var in struct {
 			taskRequest
-			Action, URL, Key, Target string
-			Generation               uint64
-			Rate                     *int
-			Enabled, Models, TCP     bool
-			Port                     int
+			Action, URL, Key, Target, ReplaceID string
+			Generation                          uint64
+			Rate                                *int
+			Enabled, Models, TCP                bool
+			Port                                int
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
@@ -302,7 +302,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "share", "revoke":
 			err = c.sharePort(r.Context(), in.Action, in.ID, in.Target, in.Generation)
 		case "map-port":
-			err = c.mapPort(in.ID, in.Port, in.Generation)
+			err = c.mapPort(r.Context(), in.ID, in.Port, in.Generation, in.ReplaceID)
 		case "device-name", "forward-watch", "watch-clear":
 			err = c.setDevice(r.Context(), in.Action, in.Name, in.ID, in.Enabled, in.Generation)
 		case "forward-add", "forward-toggle", "forward-delete", "forward-list":

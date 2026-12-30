@@ -7,16 +7,18 @@ import (
 	"maps"
 	"net"
 	"strconv"
+	"time"
 )
 
 // 只监听当前电脑回环地址。每次接受连接均由飞牛端按账号、服务类型和分享状态重新授权。
 type binding struct {
+	ctx      context.Context
 	listener *net.TCPListener
 	cancel   context.CancelFunc
 }
 
 func (b *binding) stop() { b.cancel(); b.listener.Close() }
-func (c *Client) listenPort(s *link.Socket, id string, port int) (*binding, error) {
+func (c *Client) reservePort(port int) (*binding, error) {
 	address := "127.0.0.1:" + strconv.Itoa(port)
 	if port < 1 || port > 65535 || address == c.addr {
 		return nil, errors.New("请填写 1 至 65535 内可用的本机端口，避开网关端口")
@@ -31,28 +33,58 @@ func (c *Client) listenPort(s *link.Socket, id string, port int) (*binding, erro
 		return nil, errors.New("本机端口已被占用或不可监听，请换一个端口")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &binding{ln, cancel}
+	return &binding{ctx: ctx, listener: ln, cancel: cancel}, nil
+}
+
+// 先占用端口，再保存设置。保存失败时不会接受或转发新连接。
+func (c *Client) startPort(s *link.Socket, id string, b *binding) {
+	c.fwd.bindings[id] = b
 	c.workers.Add(1)
 	go func() {
 		defer c.workers.Done()
 		slots := make(chan struct{}, 64)
 		for {
-			tcp, e := ln.AcceptTCP()
+			tcp, e := b.listener.AcceptTCP()
 			if e != nil {
 				return
 			}
 			select {
 			case slots <- struct{}{}:
 				c.workers.Add(1)
-				go func() { defer c.workers.Done(); defer func() { <-slots }(); link.OpenTCP(ctx, s, id, tcp) }()
+				go func() { defer c.workers.Done(); defer func() { <-slots }(); link.OpenTCP(b.ctx, s, id, tcp) }()
 			default:
 				tcp.Close()
 			}
 		}
 	}()
-	return b, nil
 }
-func (c *Client) mapPort(id string, port int, gen uint64) error {
+
+// 替换仅允许由用户明确确认的离线映射。重新向飞牛核对，避免弹窗期间提供端恢复或新授权被撤销。
+func (c *Client) checkReplacement(ctx context.Context, id, previous string, port int) error {
+	if previous == id || !validKey.MatchString(previous) || port < 1 || port > 65535 || c.fwd.prefs.Bindings[previous] != port || c.fwd.bindings[previous] != nil {
+		return errors.New("原映射已变化，请刷新后再试")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	dir, err := c.directory(ctx, c.peer)
+	if err != nil || dir.UID != c.fwd.uid || dir.Profile != c.fwd.profile {
+		return errors.New("无法核对当前账号的连接，已保留原映射")
+	}
+	available := false
+	for _, row := range dir.Services {
+		if row.ID == previous {
+			return errors.New("旧连接已恢复在线，已保留原映射")
+		}
+		if row.ID == id && row.TCP {
+			available = true
+		}
+	}
+	if !available {
+		return errors.New("新连接已离线或授权已撤销，已保留原映射")
+	}
+	return nil
+}
+func (c *Client) mapPort(ctx context.Context, id string, port int, gen uint64, replaceID string) error {
 	st := c.status()
 	if !c.unified || !st.Online || gen != st.Generation || c.fwd.prefsError || c.fwd.profile == "" || !validKey.MatchString(id) {
 		return errors.New("当前连接已变化，请刷新")
@@ -62,6 +94,12 @@ func (c *Client) mapPort(id string, port int, gen uint64) error {
 	prefs.Bindings = maps.Clone(prefs.Bindings)
 	if prefs.Bindings == nil {
 		prefs.Bindings = map[string]int{}
+	}
+	if replaceID != "" {
+		if err := c.checkReplacement(ctx, id, replaceID, port); err != nil {
+			return err
+		}
+		delete(prefs.Bindings, replaceID)
 	}
 	var next *binding
 	if port == 0 {
@@ -96,7 +134,7 @@ func (c *Client) mapPort(id string, port int, gen uint64) error {
 			return errors.New("本机映射达到上限")
 		}
 		var err error
-		next, err = c.listenPort(c.peer, id, port)
+		next, err = c.reservePort(port)
 		if err != nil {
 			return err
 		}
@@ -113,7 +151,7 @@ func (c *Client) mapPort(id string, port int, gen uint64) error {
 		delete(c.fwd.bindings, id)
 	}
 	if next != nil {
-		c.fwd.bindings[id] = next
+		c.startPort(c.peer, id, next)
 	}
 	c.fwd.prefs = prefs
 	return nil
@@ -139,12 +177,12 @@ func (c *Client) syncPorts(s *link.Socket) {
 	}
 	for id, port := range c.fwd.prefs.Bindings {
 		if online[id] && c.fwd.bindings[id] == nil {
-			b, e := c.listenPort(s, id, port)
+			b, e := c.reservePort(port)
 			if e != nil {
 				c.fwd.warning = "无法恢复本机端口 " + strconv.Itoa(port) + "，请更换端口。"
 				continue
 			}
-			c.fwd.bindings[id] = b
+			c.startPort(s, id, b)
 		}
 	}
 }
