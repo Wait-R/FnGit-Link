@@ -200,6 +200,9 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 	info, err := c.directory(ctx, s)
 	if err != nil {
 		c.fwd.warning = "无法读取转发列表，请检查网络和飞牛端版本（需要 0.3.0 及以上）。"
+		if c.unified {
+			c.fwd.warning = "无法读取端口列表，请检查飞牛连接及独立网关的配置。"
+		}
 		return errors.New(c.fwd.warning)
 	}
 	if c.fwd.profile == "" {

@@ -13,6 +13,8 @@ var ui embed.FS
 // 不能在 fnOS 的管理域名下直接执行下游网页脚本。
 func (g *Gateway) portal(w http.ResponseWriter, r *http.Request, uid, path string) {
 	switch {
+	case path == "/v1/bandwidth":
+		g.bandwidth(w, r)
 	case path == "/v1/ports":
 		g.portsAPI(w, r, uid)
 	case path == "/v1/helpers" || strings.HasPrefix(path, "/v1/helpers/"):

@@ -69,6 +69,32 @@ if(match){
   }catch(e){files.textContent=e.message}
  }
  $('help').onclick=$('guide').onclick=guide
+ $('bandwidth').onclick=()=>{
+  const input=el('input'),form=el('div',null,'rate-form'),error=el('div','','rate-error')
+  input.value=String(state.Rate);input.inputMode='numeric';input.maxLength=7
+  input.id='rate';input.setAttribute('aria-label','每秒千字节上限')
+  const save=button('保存',async()=>{
+   const rate=Number(input.value)
+   if(!/^[0-9]+$/.test(input.value)||rate!==0&&(rate<16||rate>1048576)){
+    error.textContent='请输入 0 或 16 至 1048576 之间的整数。';return
+   }
+   save.disabled=true
+   try{
+    const data=await api('bandwidth',{Rate:rate})
+    if(form.isConnected)$('modal').close()
+    apply({...state,Rate:data.rate})
+    toast(data.rate?'已更新网关共享限速':'已取消网关共享限速')
+    refresh()
+   }catch(e){error.textContent=e.message}
+   finally{save.disabled=false}
+  },'primary')
+  save.id='saveRate'
+  const preset=button('2 Mbps 建议值',()=>{input.value='160';input.focus()})
+  preset.id='presetRate'
+  form.append(input,el('span','KiB/s'),preset,button('不限速',()=>{input.value='0'}),save)
+  dialog('网关共享限速',el('p','此应用所有账号的普通 HTTP 大响应共用上限。每次响应的前 32 KiB 和模型事件流优先传输。'),
+   el('p','例如，上行带宽为 2 Mbps 时可先试 160 KiB/s。填 0 表示不限速。不会改变其他飞牛应用的设置。'),form,error)
+ }
  function row(p,nas){
   const card=el('article',null,'row'+(nas?'':' computer')),glyph=el('span',null,'glyph')
   glyph.append(icon(nas?'server':'pc'))
@@ -96,7 +122,8 @@ if(match){
  function render(){
   if(!state)return
   const nas=state.Ports,pc=state.Computers,items=[]
-  $('publish').hidden=!state.Admin
+  $('bandwidth').hidden=$('publish').hidden=!state.Admin
+  $('bandwidth').textContent='共享限速 · '+(state.Rate?state.Rate+' KiB/s':'未开启')
   $('devices').textContent=state.Devices+' 个电脑连接 · '+(state.Version||'0.1.0')
   for(const btn of $('tabs').children){
    const k=btn.dataset.tab

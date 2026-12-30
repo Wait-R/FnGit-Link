@@ -28,6 +28,10 @@ async function run(){
   return api
  }
  await wait(()=>!find('#publish').hidden,'管理员入口')
+ find('#bandwidth').click()
+ find('#presetRate').click()
+ find('#saveRate').click()
+ await wait(()=>!find('#modal').open && find('#bandwidth').textContent.includes('160 KiB/s'),'共享限速')
  find('#guide').click()
  await wait(()=>find('#body a[download]') && /[0-9a-f]{64}/.test(find('#body').innerText),'客户端下载')
  find('#close').click()

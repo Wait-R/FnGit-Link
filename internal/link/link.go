@@ -140,7 +140,8 @@ func proxy(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, host, p
 				p.Out.Header.Del(k)
 			}
 			for k := range p.Out.Header {
-				if strings.HasPrefix(strings.ToLower(k), "x-trim-") {
+				lower := strings.ToLower(k)
+				if strings.HasPrefix(lower, "x-trim-") || (mount != "" && (strings.HasPrefix(lower, "x-fngit-") || strings.HasPrefix(lower, "x-forwarded-") || lower == "x-real-ip")) {
 					p.Out.Header.Del(k)
 				}
 			}

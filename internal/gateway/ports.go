@@ -135,6 +135,7 @@ type portDashboard struct {
 	Devices    int
 	Version    string
 	ClientPort int
+	Rate       int
 }
 
 func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
@@ -191,6 +192,7 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 	view := portDashboard{Admin: admin, Ports: []portView{}, Computers: []link.Listing{}, Version: g.helpers.Version, ClientPort: link.GatewayPort}
 	g.mu.Lock()
 	if admin {
+		view.Rate = g.pace.Rate()
 		for _, p := range g.ports[uid] {
 			view.Ports = append(view.Ports, portView{p.portRule, p.requests.Load(), p.active.Load()})
 		}

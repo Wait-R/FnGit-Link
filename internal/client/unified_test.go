@@ -62,7 +62,7 @@ func TestUnifiedPorts(t *testing.T) {
 	root := t.TempDir()
 	s := portalNAS(t, root)
 	handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, key := range []string{"X-Trim-Userid", "X-Trim-Isadmin", link.ShareHeader, "X-Forwarded-For"} {
+		for _, key := range []string{"X-Trim-Userid", "X-Trim-Isadmin", link.ShareHeader, "X-Forwarded-For", "X-FnGit-Desktop", "X-Real-Ip"} {
 			if r.Header.Get(key) != "" {
 				t.Errorf("泄露内部请求头 %s", key)
 			}
@@ -146,6 +146,8 @@ func TestUnifiedPorts(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer sample")
 		req.Header.Set("Cookie", "secret=demo")
 		req.Header.Set("X-Trim-Userid", "1001")
+		req.Header.Set("X-FnGit-Desktop", "sample")
+		req.Header.Set("X-Real-Ip", "sample")
 		res, err = noRedirect.Do(req)
 		must(t, err)
 		reader := bufio.NewReader(res.Body)
@@ -253,4 +255,77 @@ func TestUnifiedPauseCancels(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("暂停未取消已建立请求")
 	}
+}
+
+func TestUnifiedSharedRate(t *testing.T) {
+	s := portalNAS(t, t.TempDir())
+	update, _ := http.NewRequest("POST", s.URL+link.GatewayBase+"/v1/bandwidth", strings.NewReader(`{"Rate":160}`))
+	update.Header.Set("X-Trim-Userid", "1000")
+	update.Header.Set("X-FnGit-Origin", s.URL)
+	update.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(update)
+	must(t, err)
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatal("未设置限速")
+	}
+	const size = 192 << 10
+	handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: ready\n\n")
+			return
+		}
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer handler.Close()
+	port := handler.Listener.Addr().(*net.TCPAddr).Port
+	changePort(t, s, "1000", fmt.Sprintf(`{"Action":"add","Port":%d}`, port), 200)
+	_, pc := portalClient(t, s, "1000", t.TempDir())
+	_, client := portalClient(t, s, "1000", t.TempDir())
+	operate(t, pc, fmt.Sprintf(`{"action":"forward-add","target":"%d"}`, port), 200)
+	rows := operate(t, client, `{"action":"forward-list"}`, 200).Forwards
+	if len(rows) != 2 || rows[0].NAS == rows[1].NAS {
+		t.Fatal("未获得两种服务")
+	}
+	httpClient := http.Client{Timeout: 10 * time.Second}
+	done := make(chan error, 2)
+	started := make(chan struct{}, 2)
+	start := time.Now()
+	for _, row := range rows {
+		go func() {
+			res, err := httpClient.Get(row.URL + "/bulk")
+			started <- struct{}{}
+			if err == nil {
+				defer res.Body.Close()
+				var n int64
+				n, err = io.Copy(io.Discard, res.Body)
+				if n != size || res.StatusCode != 200 {
+					err = fmt.Errorf("传输不完整 %d %v", n, err)
+				}
+			}
+			done <- err
+		}()
+	}
+	<-started
+	<-started
+	tick := time.Now()
+	res, err = httpClient.Get(rows[0].URL + "/stream")
+	must(t, err)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	must(t, err)
+	latency := time.Since(tick)
+	if string(data) != "data: ready\n\n" || len(done) != 0 {
+		t.Error("事件流未在大响应结束前到达")
+	}
+	for range rows {
+		must(t, <-done)
+	}
+	elapsed := time.Since(start)
+	// 两个响应各免前 32 KiB。其余 320 KiB 共用 160 KiB/s，预留调度和写入误差。
+	if elapsed < 1800*time.Millisecond {
+		t.Fatalf("总传输时间 %v，疑似没有共用额度", elapsed)
+	}
+	t.Logf("飞牛与电脑各 192 KiB 共耗时 %s，期间模型事件耗时 %s", elapsed.Round(time.Millisecond), latency.Round(time.Millisecond))
 }

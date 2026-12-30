@@ -22,6 +22,7 @@ const maxBatch = 512 << 10
 // once during WebSocket upgrade, or used for one bounded HTTP session.
 type channel struct {
 	uid, origin     string
+	admin           bool
 	expires         time.Time
 	pipe            net.Conn
 	readMu, writeMu sync.Mutex
@@ -85,7 +86,7 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 		return
 	}
 	if operation == "ticket" || operation == "open" {
-		c := &channel{uid: uid, origin: origin, expires: time.Now().Add(30 * time.Second)}
+		c := &channel{uid: uid, origin: origin, admin: isAdmin(r), expires: time.Now().Add(30 * time.Second)}
 		id := rand.Text()
 		g.mu.Lock()
 		count := 0
@@ -114,10 +115,9 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 				http.Error(w, "Cannot start channel", 500)
 				return
 			}
-			admin := isAdmin(r)
 			go func() {
 				defer g.drop(id, c)
-				g.servePeer(uid, s, "http", admin)
+				g.servePeer(uid, s, "http", c.admin)
 			}()
 		}
 		u, _ := url.Parse(origin)
@@ -131,6 +131,12 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 	g.mu.Unlock()
 	if c == nil || c.uid != uid || c.pipe == nil || c.origin != origin || len(r.Header.Values("X-FnGit-Channel")) != 1 {
 		http.Error(w, "Channel expired", 403)
+		return
+	}
+	// HTTP 备用通道每批请求都重新经过飞牛。身份权限变化后必须重新配对。
+	if g.ports != nil && c.admin != isAdmin(r) {
+		g.drop(id, c)
+		http.Error(w, "账号权限已变化，请重新连接", 403)
 		return
 	}
 	switch operation {

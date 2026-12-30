@@ -7,6 +7,8 @@
 - `internal/gateway/portal.*` 是飞牛管理页，`ports.go` 管理飞牛回环服务。旧应用和新应用共用 `pairing.js` 的 WebSocket 与 HTTP 备用通道。目录由 `forwards.go` 合并。网页经独立的 `*.localhost` 源，程序继续使用 `/f/`，两种流量均需已配对通道。
 - 在 Go 开发环境运行 `go test ./internal/client -run TestUnified -count=1`。只在隔离夹具中模拟登录，不能将模拟身份逻辑打入包内。
 
+独立应用通过 `/v1/bandwidth` 复用现有的限速器，限速配置保存在自己的规则根目录，不读取旧应用设置。HTTP 备用通道按批核对飞牛身份和管理员状态，权限变化后终止原通道。WebSocket 使用握手时的权限，变更账号权限时应断开原连接再登录。可用 `go test ./internal/... -run TestUnified -count=1` 验证并发发布、异常配置保护和共享限速。
+
 ## Windows 与独立打包
 
 - Windows x64 需要 Go（见 `go.mod`）、.NET Framework 4.x 的 C# 编译器、PowerShell 7.3 及以上、WebView2 SDK 1.0.2903.40 和 fnpack。用 `FNGIT_WEBVIEW_SDK` 指向解压目录，fnpack 可放在 `.tools`、PATH 或通过 `-Fnpack` 指定。测试机需要 WebView2 Runtime，脚本语法检查需要 Node.js。
