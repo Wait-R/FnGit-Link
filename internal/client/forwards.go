@@ -36,8 +36,11 @@ type Forward struct {
 	Requests, Active int64
 	Watching         bool
 	Health           string
+	MappedPort       int
+	Bound            bool
 }
 type running struct {
+	tcp      bool
 	target   string
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -48,6 +51,9 @@ type running struct {
 // Access to configs and the remote directory is serialized by c.actions.
 // Inbound requests only need the current allow-list, protected by c.mu.
 type forwarding struct {
+	username              string
+	outgoing              []link.Permission
+	bindings              map[string]*binding
 	storage, profile, uid string
 	saved                 []savedForward
 	remote                []link.Listing
@@ -78,10 +84,20 @@ func (c *Client) saveRate(rate int) error {
 }
 
 var inputPort = regexp.MustCompile("(?i)^(?:http://)?(?:127[.]0[.]0[.]1:|localhost:)([0-9]{1,5})(?:/v1)?/?$|^([0-9]{1,5})$")
+var dockerPorts = regexp.MustCompile(`^([0-9]{1,5})\s*:\s*([0-9]{1,5})$`)
 var userID = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 
 func (c *Client) target(input string) (string, error) {
 	input = strings.ReplaceAll(strings.TrimSpace(input), "：", ":")
+	if c.unified {
+		if pair := dockerPorts.FindStringSubmatch(input); pair != nil {
+			inner, _ := strconv.Atoi(pair[2])
+			if inner < 1 || inner > 65535 {
+				return "", errors.New("容器端口应在 1 至 65535 之间")
+			}
+			input = pair[1]
+		}
+	}
 	match := inputPort.FindStringSubmatch(input)
 	if match == nil {
 		return "", errors.New("请输入本机 HTTP 地址，如 127.0.0.1:1234，或只填端口")
@@ -155,6 +171,9 @@ func (c *Client) saveConfig(rows []savedForward) error {
 }
 
 func (c *Client) clearForwardsLocked() {
+	for _, b := range c.fwd.bindings {
+		b.stop()
+	}
 	for _, v := range c.fwd.checks {
 		if v.cancel != nil {
 			v.cancel()
@@ -176,7 +195,7 @@ func (c *Client) directory(ctx context.Context, s *link.Socket) (link.Directory,
 		return info, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > link.MaxForwards {
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&info) != nil || !validKey.MatchString(info.Profile) || !userID.MatchString(info.UID) || len(info.Services) > 2*link.MaxForwards || len(info.Outgoing) > link.MaxForwards {
 		return info, os.ErrInvalid
 	}
 	for _, d := range info.Devices {
@@ -231,6 +250,8 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		c.attachQueue(s)
 	}
 	c.fwd.remote = info.Services
+	c.fwd.username = info.Username
+	c.fwd.outgoing = info.Outgoing
 	c.fwd.devices = info.Devices
 	c.fwd.warning = ""
 	if c.fwd.prefsError {
@@ -242,6 +263,9 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 				c.fwd.warning = err.Error()
 			}
 		}
+	}
+	if c.unified {
+		c.syncPorts(s)
 	}
 	return nil
 }
@@ -266,10 +290,10 @@ func (c *Client) publishForward(ctx context.Context, s *link.Socket, entry saved
 	if c.fwd.live == nil {
 		c.fwd.live = make(map[string]*running)
 	}
-	c.fwd.live[entry.ID] = &running{target: entry.Target, ctx: live, cancel: cancel}
+	c.fwd.live[entry.ID] = &running{tcp: entry.TCP, target: entry.Target, ctx: live, cancel: cancel}
 	return nil
 }
-func (c *Client) changeForward(ctx context.Context, action, id, name, target string, enabled bool) error {
+func (c *Client) changeForward(ctx context.Context, action, id, name, target string, enabled, tcp bool) error {
 	s := c.peer
 	if s == nil || s.IsClosed() {
 		return errors.New("请先连接飞牛")
@@ -289,6 +313,9 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 		if name == "" {
 			_, p, _ := net.SplitHostPort(addr)
 			name = "HTTP · " + p
+			if tcp {
+				name = "TCP · " + p
+			}
 		}
 		if !link.ValidLabel(name) {
 			return errors.New("名称最多 48 个字符，不能包含控制字符")
@@ -298,10 +325,15 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 				return errors.New("该端口已添加，请从列表复制已有链接。")
 			}
 		}
+		for _, port := range c.fwd.prefs.Bindings {
+			if addr == "127.0.0.1:"+strconv.Itoa(port) {
+				return errors.New("此端口已作为本机访问端口，请避免循环转发")
+			}
+		}
 		if len(rows) >= link.MaxForwards {
 			return errors.New("最多可保存 64 个服务")
 		}
-		rows = append(rows, savedForward{link.Listing{ID: rand.Text(), Name: name}, addr, true})
+		rows = append(rows, savedForward{link.Listing{ID: rand.Text(), Name: name, TCP: tcp}, addr, true})
 	} else {
 		idx := -1
 		for i, entry := range rows {
@@ -345,8 +377,15 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 				break
 			}
 		}
-		if s.Call(ctx, "/forward-stop", id) != nil {
+		route := "/forward-stop"
+		if action == "forward-delete" && c.unified {
+			route = "/forward-delete"
+		}
+		if s.Call(ctx, route, id) != nil {
 			c.fwd.warning = "本机已停止转发，飞牛列表稍后更新。"
+			if route == "/forward-delete" {
+				c.fwd.warning = "本机已停止并移除连接，尚未确认飞牛端的分享清理结果，请在「我分享的」里核对。"
+			}
 			return nil
 		}
 	}
@@ -367,6 +406,9 @@ func (c *Client) forwardStatus(st *Status) {
 		}
 	}
 	st.DeviceName = c.fwd.prefs.Alias
+	st.Username = c.fwd.username
+	st.AccountID = c.fwd.uid
+	st.Outgoing = c.fwd.outgoing
 	st.Forwards = []Forward{}
 	st.Ready = c.fwd.profile != "" && st.Online
 	seen := map[string]bool{}
@@ -383,15 +425,29 @@ func (c *Client) forwardStatus(st *Status) {
 	}
 	for _, entry := range c.fwd.remote {
 		if !seen[entry.ID] {
+			seen[entry.ID] = true
 			st.Forwards = append(st.Forwards, Forward{savedForward: savedForward{Listing: entry, Enabled: true}, Online: st.Online, URL: base + entry.ID})
+		}
+	}
+	if c.unified {
+		for id := range c.fwd.prefs.Bindings {
+			if !seen[id] {
+				st.Forwards = append(st.Forwards, Forward{savedForward: savedForward{Listing: link.Listing{ID: id, Name: "离线映射", TCP: true}}})
+			}
 		}
 	}
 	for i := range st.Forwards {
 		row := &st.Forwards[i]
+		if c.unified && row.TCP {
+			row.MappedPort = c.fwd.prefs.Bindings[row.ID]
+			row.Bound = c.fwd.bindings[row.ID] != nil
+			row.URL = ""
+			continue
+		}
 		if c.unified {
 			row.WebURL = "http://" + c.siteHost(row.ID) + "/"
 		}
-		row.Watching = !c.fwd.prefsError && c.fwd.prefs.Watch[row.ID]
+		row.Watching = !c.unified && !c.fwd.prefsError && c.fwd.prefs.Watch[row.ID]
 		if result := c.fwd.checks[row.ID]; row.Online && row.Watching && result != nil {
 			row.Health = result.report
 		}
@@ -450,7 +506,8 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	c.mu.RLock()
 	run := c.fwd.live[id]
 	c.mu.RUnlock()
-	if run == nil || id != r.Header.Get(link.ShareHeader) || run.ctx.Err() != nil {
+	tcp := c.unified && strings.HasPrefix(r.URL.Path, "/tcp/")
+	if run == nil || run.tcp != tcp || id != r.Header.Get(link.ShareHeader) || run.ctx.Err() != nil {
 		http.Error(w, "service offline", 503)
 		return
 	}
@@ -461,9 +518,38 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	run.requests.Add(1)
 	run.active.Add(1)
 	defer run.active.Add(-1)
+	if tcp {
+		link.AcceptTCP(w, r.WithContext(ctx), nil, "", run.target)
+		return
+	}
 	if c.unified && strings.HasPrefix(r.URL.Path, "/web/") {
 		link.ProxyWebsite(w, r.WithContext(ctx), run.target)
 		return
 	}
 	link.ProxyService(w, r.WithContext(ctx), run.target)
+}
+
+// 电脑端只发送连接标识与收件人，身份由已登录的多路连接提供。
+func (c *Client) sharePort(ctx context.Context, action, id, recipient string, generation uint64) error {
+	st := c.status()
+	if !c.unified || !st.Online || st.Generation != generation || !validKey.MatchString(id) {
+		return errors.New("当前连接已变化，请刷新")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	data, _ := json.Marshal(map[string]string{"Action": action, "ID": id, "Recipient": recipient})
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://link/forward-share", bytes.NewReader(data))
+	res, err := c.peer.Transport.RoundTrip(req)
+	if err != nil {
+		return errors.New("提交失败，请刷新核对授权状态")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		var msg struct{ Error string }
+		if json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&msg) == nil && msg.Error != "" {
+			return errors.New(msg.Error)
+		}
+		return errors.New("分享失败，请检查飞牛网关版本")
+	}
+	return c.refreshForwards(ctx, c.peer)
 }

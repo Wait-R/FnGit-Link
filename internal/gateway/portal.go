@@ -13,7 +13,13 @@ var ui embed.FS
 // 不能在 fnOS 的管理域名下直接执行下游网页脚本。
 func (g *Gateway) portal(w http.ResponseWriter, r *http.Request, uid, path string) {
 	switch {
+	case path == "/v1/share":
+		g.shareAPI(w, r, uid, false)
 	case path == "/v1/bandwidth":
+		if !g.manages(uid, isAdmin(r)) {
+			problem(w, 403, "仅安装账号可设置")
+			return
+		}
 		g.bandwidth(w, r)
 	case path == "/v1/ports":
 		g.portsAPI(w, r, uid)

@@ -188,7 +188,7 @@ func (c *Client) diagnose(parent context.Context, dir string) string {
 		rate = fmt.Sprintf("%d KiB/s", c.pace.Rate())
 	}
 	if c.unified {
-		return fmt.Sprintf("Fn统一网关 0.1.0  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s%s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机大文件上限    %s\n最近异常    %s", state, site, active, reconnects, down, up, rate, last)
+		return fmt.Sprintf("Fn统一网关 0.2.0  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s%s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机大文件上限    %s\n最近异常    %s", state, site, active, reconnects, down, up, rate, last)
 	}
 	return fmt.Sprintf("Fn统一网关 0.4.4-3  ·  连接诊断\n本机回环端口    正常\n飞牛通道    %s%s\n活动请求    %d    自动重连成功    %d 次\n接收    %.1f KiB/s    发送    %.1f KiB/s\n本机 Git    %s\nGit LFS    %s\n仓库映射    %s\n本机大文件上限    %s\n最近异常    %s", state, site, active, reconnects, down, up, git, lfs, mapping, rate, last)
 }

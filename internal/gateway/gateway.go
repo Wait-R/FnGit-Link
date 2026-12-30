@@ -32,6 +32,7 @@ var uidPattern = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
+	access     *permissions
 	ports      map[string][]*localPort // 仅独立网关启用，按飞牛账号隔离
 	pace       link.Pacer
 	location   *Location
@@ -76,6 +77,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	base := link.Base
 	if g.ports != nil {
 		base = link.GatewayBase
+		if len(r.Header.Values("X-Trim-Isadmin")) > 1 {
+			problem(w, 403, "身份重复")
+			return
+		}
+		if !g.identity(r, uid) {
+			problem(w, 503, "账号配置不可用，请核对安装向导和数据目录")
+			return
+		}
 	}
 	path := strings.TrimPrefix(r.URL.Path, base)
 	if r.URL.Path == path {
@@ -106,7 +115,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		g.servePeer(uid, s, "ws", isAdmin(r))
+		g.servePeer(uid, s, "ws")
 	case r.Method == "POST" && strings.HasPrefix(path, "/bridge/"):
 		g.bridge(w, r, uid, strings.TrimPrefix(path, "/bridge/"))
 	case path == "/meta" && r.Method == "GET":
@@ -138,7 +147,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (g *Gateway) servePeer(uid string, s *link.Socket, transport string, admin bool) {
+func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 	g.trackDevice(uid, s, transport)
 	var published string
 	defer func() {
@@ -166,8 +175,8 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string, admin 
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/forward-") || strings.HasPrefix(r.URL.Path, "/f/") || g.ports != nil && strings.HasPrefix(r.URL.Path, "/web/") {
-			g.forward(w, r, uid, s, admin)
+		if strings.HasPrefix(r.URL.Path, "/forward-") || strings.HasPrefix(r.URL.Path, "/f/") || g.ports != nil && (strings.HasPrefix(r.URL.Path, "/web/") || strings.HasPrefix(r.URL.Path, "/tcp/")) {
+			g.forward(w, r, uid, s)
 			return
 		}
 		if g.ports != nil {

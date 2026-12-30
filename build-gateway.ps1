@@ -18,6 +18,10 @@ $stage = Join-Path $PSScriptRoot ('build\fngateway-' + [guid]::NewGuid().ToStrin
 New-Item -ItemType Directory -Force -Path $stage, 'dist' | Out-Null
 Copy-Item -Path standalone/package/* -Destination $stage -Recurse
 foreach ($step in @('install_init','install_callback','uninstall_init','uninstall_callback','upgrade_init','upgrade_callback','config_init','config_callback')) {
+    if ($step -eq 'upgrade_callback') {
+        Copy-Item -LiteralPath "$stage\cmd\install_callback" -Destination "$stage\cmd\upgrade_callback"
+    }
+    if (Test-Path -LiteralPath "$stage\cmd\$step") { continue }
     Set-Content -LiteralPath "$stage\cmd\$step" -Value "#!/bin/bash`nexit 0`n" -NoNewline -Encoding utf8NoBOM
 }
 Get-ChildItem -Path "$stage\cmd" -File | ForEach-Object {

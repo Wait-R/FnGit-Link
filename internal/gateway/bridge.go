@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -117,7 +118,7 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 			}
 			go func() {
 				defer g.drop(id, c)
-				g.servePeer(uid, s, "http", c.admin)
+				g.servePeer(uid, s, "http")
 			}()
 		}
 		u, _ := url.Parse(origin)
@@ -138,6 +139,10 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 		g.drop(id, c)
 		http.Error(w, "账号权限已变化，请重新连接", 403)
 		return
+	}
+	// 访问端断开时，正在等待数据的长轮询也一起结束。丢失的批次不可以重放。
+	if g.ports != nil && (operation == "recv" || operation == "send") {
+		defer context.AfterFunc(r.Context(), func() { g.drop(id, c) })()
 	}
 	switch operation {
 	case "close":

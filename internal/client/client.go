@@ -29,8 +29,11 @@ var validKey = regexp.MustCompile("^[A-Z2-7]{26}$")
 var hostPattern = regexp.MustCompile("^[A-Za-z0-9.:-]+$")
 
 type Status struct {
+	AccountID  string
 	Rate       int
 	DeviceName string
+	Username   string
+	Outgoing   []link.Permission
 	Devices    []link.Device
 	Generation uint64
 	Offer      string
@@ -191,7 +194,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Action, URL, Key, Target string
 			Generation               uint64
 			Rate                     *int
-			Enabled, Models          bool
+			Enabled, Models, TCP     bool
 			Port                     int
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
@@ -200,7 +203,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "forward-probe", "device-name", "forward-watch", "watch-clear", "bandwidth", "diagnose":
+			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "map-port", "device-name", "bandwidth", "diagnose":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
 				return
@@ -296,11 +299,15 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "disconnect":
 			c.disconnect()
+		case "share", "revoke":
+			err = c.sharePort(r.Context(), in.Action, in.ID, in.Target, in.Generation)
+		case "map-port":
+			err = c.mapPort(in.ID, in.Port, in.Generation)
 		case "device-name", "forward-watch", "watch-clear":
 			err = c.setDevice(r.Context(), in.Action, in.Name, in.ID, in.Enabled, in.Generation)
 		case "forward-add", "forward-toggle", "forward-delete", "forward-list":
-			err = c.changeForward(r.Context(), in.Action, in.ID, in.Name, in.Target, in.Enabled)
-			if err == nil && c.desktop && in.Action == "forward-list" {
+			err = c.changeForward(r.Context(), in.Action, in.ID, in.Name, in.Target, in.Enabled, in.TCP && c.unified)
+			if err == nil && c.desktop && !c.unified && in.Action == "forward-list" {
 				c.checkServices()
 			}
 		case "stop":
@@ -537,7 +544,7 @@ func (c *Client) start(ctx context.Context, mode string, port int, key string) e
 	return nil
 }
 func (c *Client) provide(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/f/") || c.unified && strings.HasPrefix(r.URL.Path, "/web/") {
+	if strings.HasPrefix(r.URL.Path, "/f/") || c.unified && (strings.HasPrefix(r.URL.Path, "/web/") || strings.HasPrefix(r.URL.Path, "/tcp/")) {
 		id, _ := link.ForwardPath(r.URL.Path)
 		if id == r.Header.Get(link.ShareHeader) {
 			c.provideForward(w, r)

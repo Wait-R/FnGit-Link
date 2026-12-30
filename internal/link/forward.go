@@ -14,6 +14,8 @@ type Listing struct {
 	ID, Name string
 	Device   string `json:",omitempty"`
 	NAS      bool   `json:",omitempty"`
+	TCP      bool   `json:",omitempty"`
+	SharedBy string `json:",omitempty"`
 }
 
 const GatewayBase = "/app/fngateway"
@@ -29,7 +31,11 @@ func ValidAlias(name string) bool {
 	return name == "" || ValidLabel(name) && utf8.RuneCountInString(name) <= 24
 }
 
+type Permission struct{ ID, Source, Name, Recipient, User string }
+
 type Directory struct {
+	Username     string
+	Outgoing     []Permission
 	UID, Profile string
 	Services     []Listing
 	Devices      []Device
@@ -41,7 +47,7 @@ func ValidLabel(s string) bool {
 	return strings.TrimSpace(s) == s && s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 48 && strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) || unicode.In(c, unicode.Cf) }) < 0
 }
 func ForwardPath(path string) (string, string) {
-	if strings.HasPrefix(path, "/web/") {
+	if strings.HasPrefix(path, "/web/") || strings.HasPrefix(path, "/tcp/") {
 		path = path[5:]
 	} else {
 		path = strings.TrimPrefix(path, "/f/")

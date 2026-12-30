@@ -64,7 +64,7 @@ func main() {
 	go func() {
 		var g *gateway.Gateway
 		if *unified {
-			g = gateway.NewUnified(*root)
+			g = gateway.NewUnified(*root, os.Getenv("FNGATEWAY_OWNER"))
 		} else {
 			g = gateway.New(storage.Activate())
 			g.SetLocation(storage)

@@ -1,0 +1,15 @@
+[
+  {
+    "stepTitle": "设置网关归属",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_gateway_owner",
+        "label": "安装账号的飞牛登录名（仅管理全局限速，不要填写密码）",
+        "rules": [
+          {"required": true, "message": "请填写本次安装使用的飞牛账号名"}
+        ]
+      }
+    ]
+  }
+]

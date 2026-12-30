@@ -18,6 +18,14 @@ fail() {
 case "$1" in
 start)
     if running; then exit 0; fi
+    # 向导指定全局设置管理者，每条连接仍归创建它的飞牛账号。
+    owner_file="$TRIM_PKGVAR/gateway-owner"
+    if [ ! -s "$owner_file" ] && [ -n "${wizard_gateway_owner:-}" ]; then
+        printf '%s\n' "$wizard_gateway_owner" > "$owner_file" || fail "无法保存安装账号。"
+    fi
+    [ -s "$owner_file" ] || fail "请在安装向导中填写当前飞牛账号名。"
+    IFS= read -r FNGATEWAY_OWNER < "$owner_file" || fail "无法读取安装账号。"
+    export FNGATEWAY_OWNER
     [ -x "$bin" ] || chmod 755 "$bin" || fail "无法运行 Fn统一网关，请检查应用文件权限。"
     "$bin" --gateway --socket "$sock" --data "$TRIM_PKGVAR/ports" </dev/null >>"$log" 2>&1 &
     child=$!

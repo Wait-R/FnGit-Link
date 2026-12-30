@@ -15,8 +15,9 @@ import (
 
 // 配置按本机端口、NAS 和账号隔离。不读取系统设备名，不保存检测响应。
 type devicePrefs struct {
-	Alias string
-	Watch map[string]bool
+	Bindings map[string]int `json:",omitempty"`
+	Alias    string
+	Watch    map[string]bool
 }
 type observation struct {
 	at     time.Time
@@ -40,6 +41,16 @@ func (c *Client) loadDevice() {
 	if e != nil || len(data) > 16384 || json.Unmarshal(data, &prefs) != nil || !link.ValidAlias(prefs.Alias) || len(prefs.Watch) > link.MaxForwards {
 		c.fwd.prefsError = true
 		return
+	}
+	if len(prefs.Bindings) > 128 {
+		c.fwd.prefsError = true
+		return
+	}
+	for id, port := range prefs.Bindings {
+		if !validKey.MatchString(id) || port < 1 || port > 65535 {
+			c.fwd.prefsError = true
+			return
+		}
 	}
 	for id, on := range prefs.Watch {
 		if !validKey.MatchString(id) || !on {

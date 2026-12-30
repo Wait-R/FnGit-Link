@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
@@ -56,10 +57,14 @@ func (g *Gateway) profileID(uid string) (string, error) {
 }
 
 // These endpoints are only reachable from the paired desktop multiplexer.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s *link.Socket, admin bool) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s *link.Socket) {
 	path := r.URL.Path
-	if g.ports != nil && g.loadPorts(uid) != nil {
+	if g.ports != nil && g.prepareShares(uid) != nil {
 		http.Error(w, "端口配置不可读", 503)
+		return
+	}
+	if g.ports != nil && path == "/forward-share" {
+		g.shareAPI(w, r, uid, true)
 		return
 	}
 	if path == "/forward-list" && r.Method == "GET" {
@@ -79,10 +84,14 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		self.alias = alias
 		g.devices[s] = self
 		counts := map[*link.Socket]int{}
-		if admin {
+		if g.ports != nil {
+			view := g.sharedView(uid)
+			info.Username = view.Username
+			info.Outgoing = view.Outgoing
+			info.Services = append(info.Services, view.Received...)
 			for _, p := range g.ports[uid] {
 				if p.Enabled {
-					info.Services = append(info.Services, link.Listing{ID: p.ID, Name: p.Name, Device: "飞牛 NAS", NAS: true})
+					info.Services = append(info.Services, link.Listing{ID: p.ID, Name: p.Name, Device: "飞牛 NAS", NAS: true, TCP: p.TCP})
 				}
 			}
 		}
@@ -113,29 +122,65 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		return
 	}
 	web := g.ports != nil && strings.HasPrefix(path, "/web/")
-	if web || strings.HasPrefix(path, "/f/") {
+	tcp := g.ports != nil && strings.HasPrefix(path, "/tcp/")
+	if web || tcp || strings.HasPrefix(path, "/f/") {
 		id, rest := link.ForwardPath(path)
 		if !keyPattern.MatchString(id) {
 			http.NotFound(w, r)
 			return
 		}
+		owner, source := uid, id
+		var grant context.Context
+		var fromNAS, shared, grantedTCP bool
 		g.mu.Lock()
-		peer := g.forwards[uid+"/"+id].owner
-		local := g.localByID(uid, id)
+		if g.ports != nil {
+			if v, run, ok := g.sharedRoute(uid, id); ok {
+				owner, source, grant, fromNAS, shared, grantedTCP = v.From, v.Source, run, v.NAS, true, v.TCP
+			}
+		}
+		row := g.forwards[owner+"/"+source]
+		local := g.localByID(owner, source)
 		g.mu.Unlock()
-		if local != nil && admin {
-			local.serve(g.pace.Forward(w, r), r, web)
+		if shared {
+			if fromNAS != (local != nil) || tcp != grantedTCP {
+				http.Error(w, "该连接不可用", 503)
+				return
+			}
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(grant, cancel)()
+			r = r.WithContext(ctx)
+			// 接收者只使用分配给自己的地址，转发前替换路径里的服务标识。
+			prefix := strings.SplitN(path, "/", 3)[1]
+			raw := r.URL.EscapedPath()
+			r.URL.Path = "/" + prefix + "/" + source + rest
+			r.URL.RawPath = strings.Replace(raw, "/"+id, "/"+source, 1)
+			if !web && !tcp {
+				w = &aliasWriter{ResponseWriter: w, source: source, alias: id}
+			}
+		}
+		if local != nil && local.TCP == tcp {
+			if tcp {
+				local.serveTCP(w, r)
+			} else {
+				local.serve(g.pace.Forward(w, r), r, web)
+			}
 			return
 		}
-		if peer == nil || peer.IsClosed() {
+		peer := row.owner
+		if peer == nil || peer.IsClosed() || tcp != row.service.TCP {
 			http.Error(w, "服务不在线或当前账号无权使用", 503)
 			return
 		}
-		if web {
-			link.RelayWebsite(g.pace.Forward(w, r), r, peer.Transport, id)
+		if tcp {
+			link.AcceptTCP(w, r, peer, source, "")
 			return
 		}
-		link.Proxy(g.pace.Forward(w, r), r, peer.Transport, "link", "/f/"+id+rest, id)
+		if web {
+			link.RelayWebsite(g.pace.Forward(w, r), r, peer.Transport, source)
+			return
+		}
+		link.Proxy(g.pace.Forward(w, r), r, peer.Transport, "link", "/f/"+source+rest, source)
 		return
 	}
 	id := r.Header.Get(link.ShareHeader)
@@ -156,7 +201,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		}
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if g.localByID(uid, id) != nil {
+		if g.localByID(uid, id) != nil || g.access != nil && g.access.Grants[id].To == uid {
 			http.Error(w, "already published", 409)
 			return
 		}
@@ -171,9 +216,25 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		}
 		meta.Device = ""
 		meta.NAS = false
+		meta.SharedBy = ""
+		if g.ports == nil {
+			meta.TCP = false
+		}
 		g.forwards[key] = registration{s, meta}
-	case "/forward-stop":
+	case "/forward-stop", "/forward-delete":
+		if path == "/forward-delete" && g.ports == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if g.ports != nil {
+			defer g.locks.take("ports/"+uid, true, false)()
+		}
 		g.mu.Lock()
+		if path == "/forward-delete" && !g.forgetGrants(uid, id, false) {
+			g.mu.Unlock()
+			http.Error(w, "未能撤销分享", 500)
+			return
+		}
 		if g.forwards[key].owner == s {
 			delete(g.forwards, key)
 		}

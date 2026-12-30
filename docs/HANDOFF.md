@@ -1,26 +1,35 @@
-# Fn统一网关 · 开发交接
+# Fn统一网关 · 0.2.0 开发交接
 
-新应用只在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 开发。起点为 `main` 的 `62fb374`，历史说明中的 FnGit Link 构建命令、包名、地址和测试设备均不适用于新应用。参见[使用说明](Fn统一网关-使用说明.md)和[验收记录](Fn统一网关-验收记录.md)。
+仅在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 继续开发。独立应用基于 `557b2ec` 的 0.1.0，旧版 FnGit Link 留在 [main](https://github.com/Wait-R/FnGit-Link/tree/main)。不执行旧仓库的迁移、同步或安装命令。[使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md)
 
-- fnOS 应用模板在 `standalone/package`，标识 `fngateway`，通过 `app.sock` 接入 `/app/fngateway/`。仅由 fnOS 入口提供身份头，禁止把信任这些头的处理器直接对外监听。应用以独立的包用户运行。
-- `cmd/nas --gateway` 跳过 Git 初始化、存储迁移和同步循环。按账号在 `$TRIM_PKGVAR/ports/<UID>/ports.json` 保存规则。启动后首次请求按需加载。损坏配置拒绝覆盖。
-- `internal/gateway/portal.*` 是飞牛管理页，`ports.go` 管理飞牛回环服务。旧应用和新应用共用 `pairing.js` 的 WebSocket 与 HTTP 备用通道。目录由 `forwards.go` 合并。网页经独立的 `*.localhost` 源，程序继续使用 `/f/`，两种流量均需已配对通道。
-- 在 Go 开发环境运行 `go test ./internal/client -run TestUnified -count=1`。只在隔离夹具中模拟登录，不能将模拟身份逻辑打入包内。
+## 账号、权限和存储
 
-独立应用通过 `/v1/bandwidth` 复用现有的限速器，限速配置保存在自己的规则根目录，不读取旧应用设置。HTTP 备用通道按批核对飞牛身份和管理员状态，权限变化后终止原通道。WebSocket 使用握手时的权限，变更账号权限时应断开原连接再登录。可用 `go test ./internal/... -run TestUnified -count=1` 验证并发发布、异常配置保护和共享限速。
+- `standalone/package` 定义 fnOS 应用 `fngateway`。按[应用入口](https://developer.fnnas.com/docs/core-concepts/app-entry/)将 `fngateway.main` 配置为 iframe，允许多用户进入，系统应用权限仍由 fnOS 管理。服务只在 `app.sock` 上接收[统一网关](https://developer.fnnas.com/docs/core-concepts/gateway-registration/)的请求。身份取自受信任的网关头，切勿将该处理器直接监听公网。
+- fnOS 安装一次，各账号按 UID 管理自己的 NAS 和电脑规则。[运行环境变量](https://developer.fnnas.com/docs/core-concepts/environment-variables/)中的包用户及脚本执行用户不能作为安装人的登录账号。用[安装和升级向导](https://developer.fnnas.com/docs/core-concepts/wizard/)收集登录名，回调在 `$TRIM_PKGVAR/gateway-owner` 留存。首次匹配该管理员后将全局限速权限绑定到 UID，以后仍需管理员身份，不因其他管理员先登录而改变。升级保留已有归属。
+- `cmd/nas --gateway` 跳过旧版 Git、迁移、同步功能。`internal/gateway/ports.go` 读取 `$TRIM_PKGVAR/ports/<UID>/ports.json`。0.1.0 缺少 TCP 字段时按网页处理，无需改写，固定地址不变。管理权限属于规则创建者，所有能进入网关的用户均可选择同一个宿主机端口。只能接入可信用户，目标服务应保留自己的鉴权。
+- `internal/gateway/sharing.go` 在同一规则根目录的 `gateway-access.json` 存放账号、归属和按接收人分配的标识。不能按用户输入的 UID 改变当前调用身份。登录名仅供精确匹配，收件号以 # 开头。每个授权限一个接受账号、一条服务和一种协议。实际访问再次查表，撤销取消在途请求。对方无法管理这条规则，但底层业务写入仍取决于目标服务。
+- `internal/link/tcp.go` 仅在已登录的多路连接内传输二进制，通过空帧保留 TCP 半关闭。提供端只拨本机预设端口，访问端只监听 `127.0.0.1`。每条映射最多 64 个同时连接。`internal/client/bindings.go` 用网关端口、账号和飞牛配置标识分开保存映射，掉线后释放监听，重连时恢复。HTTP 大响应的限速不覆盖原始 TCP 与 WebSocket。
+- 网页仍用独立域名、同服务跳转及 Cookie。HTTP 备用通道核对账号与权限变化。在途轮询取消时清理会话，不重放不确定是否已收到的数据。切换账号先断开旧连接。安装包不提供任意目标主机输入。
 
-## Windows 与独立打包
+## 构建与验证
 
-- Windows x64 需要 Go（见 `go.mod`）、.NET Framework 4.x 的 C# 编译器、PowerShell 7.3 及以上、WebView2 SDK 1.0.2903.40 和 fnpack。用 `FNGIT_WEBVIEW_SDK` 指向解压目录，fnpack 可放在 `.tools`、PATH 或通过 `-Fnpack` 指定。测试机需要 WebView2 Runtime，脚本语法检查需要 Node.js。
-- `./build-gateway.ps1` 用独立暂存目录生成两端产物。默认旧版编译命令不变。
-- `desktop/build-windows.ps1 -Gateway` 定义独立版开关。桌面通过 `cmd/helper -desktop -gateway` 启动本机进程。该模式按白名单处理操作，不接入仓库和附件队列。Windows 登录、组件和端口配置保存在 `%LOCALAPPDATA%\FnGateway`，自启动项按产品和端口分开。
-- 构建后运行 `go test -tags desktoptest ./internal/client -run '^TestUnifiedWindowsDesktop$' -count=1 -timeout 3m`。临时 WebView2 配置在本机模拟 fnOS 入口，测试页面使用 `internal/client/testdata/portal.html`。可加环境变量 `FNGIT_RENDER_TEST=1` 导出预览到 `dist`，不提交图片。所有真实登录需由用户完成。
+在 Windows x64 上准备 go.mod 指定的 Go、Node.js、.NET Framework 4.x 编译器、PowerShell 7.3 或更新版本、WebView2 Runtime、WebView2 SDK 1.0.2903.40、fnpack 与 Python 3。将 `FNGIT_WEBVIEW_SDK` 指向 SDK 解压目录。fnpack 可置于 PATH 或通过 `-Fnpack` 指定。竞态检测需要可用的 C 编译器。
 
-## 出包核对
+```powershell
+go mod verify
+go vet ./...
+go test ./... -count=1 -timeout 8m
+go test -race ./internal/... -count=1 -timeout 10m
+node --check internal/gateway/portal.js
+node --check internal/gateway/pairing.js
+./build-gateway.ps1
+python -B standalone/verify.py
+go test -tags desktoptest ./internal/client -run '^TestUnifiedWindowsDesktop$' -count=1 -timeout 3m
+```
 
-本次功能基线为 `1a3e1c0`。完成构建后运行 `python -B standalone/verify.py`，通过 Python 3 标准库在内存中检查 FPK 清单、应用权限、入口、图标、Linux 和 Windows 架构、包内外 EXE 内容，输出 SHA-256。重建后必须重新核对指纹。此检查无法替代 fnOS 真机安装。
+另在 Linux amd64 编译目标上执行 `go vet ./cmd/nas ./internal/...`。用 `go test ./internal/... -run TestUnified -count=1` 快速回归。测试只使用临时目录、本机回环服务及模拟网关身份，不把登录信息或设备地址写入仓库。
 
-最后执行 `go mod verify`、`go vet ./...`、`go test ./... -count=1 -timeout 8m`、`go test -race ./internal/... -count=1 -timeout 9m` 和上面的桌面自检。用 Linux amd64 目标另查 `go vet ./cmd/nas ./internal/...`。只能向 `fn-gateway` 推送独立应用源码及文档，保留 `main`。未签名安装包只供本机调试，用户单独核验、确认前不安装。
+公开仓库仅推送源码与文档。未签名包只供本机调试，重建后重新核对指纹，用户确认前不安装。实机验收顺序见验收记录。
 
 <details>
 <summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>

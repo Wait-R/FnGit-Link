@@ -3,12 +3,12 @@
     "fngateway.main": {
       "title": "Fn统一网关",
       "icon": "images/icon_{0}.png",
-      "type": "url",
+      "type": "iframe",
       "protocol": "",
       "gatewayPrefix": "/app/fngateway",
       "gatewaySocket": "app.sock",
       "url": "/app/fngateway/",
-      "allUsers": false
+      "allUsers": true
     }
   }
 }

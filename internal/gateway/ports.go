@@ -18,8 +18,9 @@ import (
 )
 
 // 独立应用不启动 Git、GitHub 同步、仓库迁移或旧配对码服务。
-func NewUnified(root string) *Gateway {
+func NewUnified(root, installer string) *Gateway {
 	g := NewEmbedded(root)
+	g.access = readPermissions(root, installer)
 	g.ports = make(map[string][]*localPort)
 	return g
 }
@@ -32,6 +33,7 @@ type portRule struct {
 	ID, Name string
 	Port     int
 	Enabled  bool
+	TCP      bool
 }
 
 type localPort struct {
@@ -123,12 +125,14 @@ type portInput struct {
 	Action, ID, Name string
 	Port             int
 	Enabled          *bool
+	TCP              bool
 }
 type portView struct {
 	portRule
 	Requests, Active int64
 }
 type portDashboard struct {
+	accessView
 	Admin      bool
 	Ports      []portView
 	Computers  []link.Listing
@@ -139,15 +143,15 @@ type portDashboard struct {
 }
 
 func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
-	admin := isAdmin(r)
+	admin := g.manages(uid, isAdmin(r))
 	if r.Method != "GET" && r.Method != "POST" {
 		problem(w, 405, "仅支持读取和配置")
 		return
 	}
 	var in portInput
 	if r.Method == "POST" {
-		if _, ok := pageOrigin(r); !admin || !ok || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-			problem(w, 403, "请由管理员在飞牛应用内操作")
+		if _, ok := pageOrigin(r); !ok || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			problem(w, 403, "请在飞牛应用内操作")
 			return
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
@@ -157,7 +161,7 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 			return
 		}
 	}
-	if g.loadPorts(uid) != nil {
+	if g.prepareShares(uid) != nil {
 		problem(w, 500, "端口配置不可读，已保留原文件")
 		return
 	}
@@ -166,7 +170,7 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 			g.mu.Lock()
 			p := g.localByID(uid, in.ID)
 			g.mu.Unlock()
-			if p == nil || !p.Enabled {
+			if p == nil || !p.Enabled || p.TCP {
 				problem(w, 409, "此链接未发布")
 				return
 			}
@@ -191,11 +195,12 @@ func (g *Gateway) portsAPI(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	view := portDashboard{Admin: admin, Ports: []portView{}, Computers: []link.Listing{}, Version: g.helpers.Version, ClientPort: link.GatewayPort}
 	g.mu.Lock()
+	view.accessView = g.sharedView(uid)
 	if admin {
 		view.Rate = g.pace.Rate()
-		for _, p := range g.ports[uid] {
-			view.Ports = append(view.Ports, portView{p.portRule, p.requests.Load(), p.active.Load()})
-		}
+	}
+	for _, p := range g.ports[uid] {
+		view.Ports = append(view.Ports, portView{p.portRule, p.requests.Load(), p.active.Load()})
 	}
 	for s, d := range g.devices {
 		if d.uid == uid && !s.IsClosed() {
@@ -230,7 +235,10 @@ func (g *Gateway) updatePort(uid string, in portInput) (int, string) {
 		}
 		in.Name = strings.TrimSpace(in.Name)
 		if in.Name == "" {
-			in.Name = fmt.Sprintf("HTTP · %d", in.Port)
+			in.Name = fmt.Sprintf("网页 · %d", in.Port)
+			if in.TCP {
+				in.Name = fmt.Sprintf("TCP · %d", in.Port)
+			}
 		}
 		if !link.ValidLabel(in.Name) {
 			return 400, "服务名最多 48 个字符，不能包含控制字符"
@@ -241,7 +249,7 @@ func (g *Gateway) updatePort(uid string, in portInput) (int, string) {
 			}
 			rules = append(rules, p.portRule)
 		}
-		rules = append(rules, portRule{rand.Text(), in.Name, in.Port, true})
+		rules = append(rules, portRule{rand.Text(), in.Name, in.Port, true, in.TCP})
 	} else {
 		if in.Action != "remove" && (in.Action != "toggle" || in.Enabled == nil) {
 			return 400, "端口操作无效"
@@ -280,6 +288,9 @@ func (g *Gateway) updatePort(uid string, in portInput) (int, string) {
 	g.ports[uid] = next
 	if old != nil && g.localByID(uid, old.ID) != old {
 		old.cancel()
+	}
+	if in.Action == "remove" && old != nil && !g.forgetGrants(uid, old.ID, true) {
+		return 500, "端口已移除并停止服务，但分享记录清理失败，请刷新并手动撤销。"
 	}
 	return 0, ""
 }

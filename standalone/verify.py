@@ -39,6 +39,14 @@ def main():
         check(script.startswith(b"#!/bin/bash\n") and b"\r" not in script and
               b'"$bin" --gateway --socket "$sock" --data "$TRIM_PKGVAR/ports"' in script
               and b"fngitlink" not in script, "启动脚本或数据目录不符")
+        check(b"export FNGATEWAY_OWNER" in script, "启动脚本没有指定全局设置管理账号")
+        for step in ("install", "upgrade"):
+            item = json.loads(read(outer, "wizard/" + step))[0]["items"][0]
+            check(item["field"] == "wizard_gateway_owner" and item["rules"][0]["required"],
+                  "安装或升级向导缺少账号字段")
+            callback = read(outer, "cmd/" + step + "_callback")
+            check(b"wizard_gateway_owner" in callback and b"gateway-owner" in callback and
+                  b"\r" not in callback, "安装回调不完整")
         rights = json.loads(read(outer, "config/privilege"))
         check(rights["defaults"]["run-as"] == "package" and
               rights["username"] == rights["groupname"] == "fngateway", "包用户不符")
@@ -53,7 +61,7 @@ def main():
               "应用目录中存在其他文件")
         ui = json.loads(read(app, "ui/config"))[".url"]["fngateway.main"]
         check(ui["gatewaySocket"] == "app.sock" and ui["gatewayPrefix"] == "/app/fngateway"
-              and ui["url"] == "/app/fngateway/" and ui["allUsers"] is False, "桌面入口不符")
+              and ui["url"] == "/app/fngateway/" and ui["type"] == "iframe" and ui["allUsers"] is True, "桌面入口不符")
         check(marks == [read(app, "ui/images/icon_%d.png" % size) for size in (64, 256)], "桌面图标不符")
         elf = read(app, "fngateway")
         check(elf.startswith(b"\x7fELF\x02\x01") and elf[18:20] == b"\x3e\x00", "需要 Linux x86-64 程序")
@@ -61,7 +69,7 @@ def main():
         offset = int.from_bytes(exe[60:64], "little")
         check(exe[:2] == b"MZ" and exe[offset:offset+6] == b"PE\x00\x00\x64\x86", "需要 Windows x64 程序")
         check(exe == windows.read_bytes(), "安装包和本地的 Windows 客户端不一致")
-    print("已核对应用清单、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
+    print("已核对应用清单、账号向导、启动脚本、权限、桌面入口、图标、处理器架构及内置客户端")
     for path in (package, windows):
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 

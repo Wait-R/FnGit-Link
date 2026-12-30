@@ -18,7 +18,7 @@ import (
 )
 
 func portalNAS(t *testing.T, root string) *httptest.Server {
-	g := gateway.NewUnified(root)
+	g := gateway.NewUnified(root, "#1000")
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Trim-Userid") == "1000" {
 			r.Header.Set("X-Trim-Isadmin", "true")
@@ -91,7 +91,7 @@ func TestUnifiedPorts(t *testing.T) {
 	defer handler.Close()
 	port := handler.Listener.Addr().(*net.TCPAddr).Port
 	add := fmt.Sprintf(`{"Action":"add","Port":%d,"Name":"模型测试"}`, port)
-	changePort(t, s, "1001", add, 403)
+	changePort(t, s, "1001", fmt.Sprintf(`{"Action":"toggle","ID":"%s","Enabled":false}`, strings.Repeat("A", 26)), 404)
 	for _, b := range []string{`{"Action":"add","Port":0}`, `{"Action":"add","Port":5666}`, `{"Action":"add","Port":65536}`, `{"Action":"add","Port":80,"Host":"other"}`, `{"Action":"add","Port":80}{}`} {
 		changePort(t, s, "1000", b, 400)
 	}
