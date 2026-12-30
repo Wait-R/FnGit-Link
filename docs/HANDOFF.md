@@ -43,6 +43,14 @@ Windows 自检已覆盖登录失效与重新登录。修订版测试实例已用
 
 Windows 使用独立的 `%LOCALAPPDATA%\FnGateway` 目录。首次成功登录按当前 Windows 用户设置静默自启动，显式关闭后保留选择。自检用临时配置和模拟启动项，设置 `FNGIT_RENDER_TEST=1` 可导出界面预览。fnOS 使用应用中心生命周期和 `cmd/main`，未添加系统级启动脚本。真实重启仍待验证。
 
+## 开发者署名与证书签名
+
+应用中心的开发者和发布者取自 [fnOS 应用清单](https://developer.fnnas.com/docs/core-concepts/manifest/) 中的 `maintainer` 和 `distributor`。这些是展示字段，不能证明文件已通过证书签名。
+
+本机调试仍使用 `./build-gateway.ps1` 生成未签名包。需要数字签名时，先在本机运行 `fnpack cert status` 核对已配置的开发者证书及身份，再执行 `./build-gateway.ps1 -Sign`。构建脚本直接调用 `fnpack build`，不读取或复制私钥。签名失败会停止构建，保留上一次成功生成的交付文件。不要把旧文件当成本次产物。仅在构建成功后核对本次输出的 SHA-256。证书及私钥应由开发者在本机管理。
+
+在未配置开发者证书的 fnpack 1.3.4 上验证了签名失败路径。工具返回错误，原有 EXE 和 FPK 的 SHA-256 均未变化。正式证书签名成功路径尚未实测。
+
 ## 构建与验证
 
 在 Windows x64 上准备 go.mod 指定的 Go、Node.js、.NET Framework 4.x 编译器、PowerShell 7.3 或更新版本、WebView2 Runtime、WebView2 SDK 1.0.2903.40、fnpack 与 Python 3。将 `FNGIT_WEBVIEW_SDK` 指向 SDK 解压目录。fnpack 可置于 PATH 或通过 `-Fnpack` 指定。竞态检测需要可用的 C 编译器。

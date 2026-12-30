@@ -1,6 +1,9 @@
 #Requires -Version 7.3
 [CmdletBinding()]
-param([string] $Fnpack = "$PSScriptRoot\.tools\fnpack.exe")
+param(
+    [string] $Fnpack = "$PSScriptRoot\.tools\fnpack.exe",
+    [switch] $Sign
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location -LiteralPath $PSScriptRoot
@@ -38,15 +41,21 @@ try {
     $desktop = Join-Path $PSScriptRoot 'dist\FnGateway.exe'
     $package = Join-Path $PSScriptRoot "dist\fngateway-$version-x86.fpk"
     & $go build -buildvcs=false -trimpath -ldflags '-s -w' -o $engine ./cmd/helper
-    & "$PSScriptRoot/desktop/build-windows.ps1" -Gateway -Engine $engine -OutFile $desktop -Icon "$stage/ICON_256.PNG"
     New-Item -ItemType Directory -Path "$stage\app\helpers" | Out-Null
-    Copy-Item -LiteralPath $desktop -Destination "$stage\app\helpers"
+    $stagedDesktop = Join-Path $stage 'app\helpers\FnGateway.exe'
+    & "$PSScriptRoot/desktop/build-windows.ps1" -Gateway -Engine $engine -OutFile $stagedDesktop -Icon "$stage/ICON_256.PNG"
     $env:GOOS='linux'
     & $go build -buildvcs=false -trimpath -ldflags "-s -w -X main.release=$version" -o "$stage\app\fngateway" ./cmd/nas
     Push-Location -LiteralPath $stage
     try {
-        & $Fnpack build --nosign
+        # 只使用 fnpack 已配置的证书。要求签名时，失败就停止，不降级为未签名包。
+        if ($Sign) {
+            & $Fnpack build
+        } else {
+            & $Fnpack build --nosign
+        }
         Copy-Item -LiteralPath 'fngateway.fpk' -Destination $package -Force
+        Copy-Item -LiteralPath $stagedDesktop -Destination $desktop -Force
     } finally { Pop-Location }
 } finally {
     $env:GOOS,$env:GOARCH,$env:CGO_ENABLED = $original
