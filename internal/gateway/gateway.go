@@ -22,11 +22,17 @@ import (
 )
 
 //go:embed gateway.html
-var dashboard []byte
+var legacyPage string
+
+//go:embed pairing.js
+var pairing string
+
+var dashboard = []byte(strings.Replace(legacyPage, "/*__PAIRING__*/", pairing, 1))
 var uidPattern = regexp.MustCompile("^[1-9][0-9]{0,9}$")
 var keyPattern = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 type Gateway struct {
+	ports      map[string][]*localPort // 仅独立网关启用，按飞牛账号隔离
 	pace       link.Pacer
 	location   *Location
 	syncSlots  chan struct{}
@@ -64,15 +70,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	uid := r.Header.Get("X-Trim-Userid")
 	if !uidPattern.MatchString(uid) || len(r.Header.Values("X-Trim-Userid")) != 1 {
-		http.Error(w, "请从飞牛应用入口登录 FnGit Link。", 401)
+		http.Error(w, "请从飞牛桌面登录并打开应用。", 401)
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, link.Base)
+	base := link.Base
+	if g.ports != nil {
+		base = link.GatewayBase
+	}
+	path := strings.TrimPrefix(r.URL.Path, base)
 	if r.URL.Path == path {
 		http.NotFound(w, r)
 		return
 	}
 	switch {
+	case g.ports != nil && path != "/link" && !strings.HasPrefix(path, "/bridge/"):
+		g.portal(w, r, uid, path)
 	case r.Method == "GET" && (path == "" || path == "/"):
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
@@ -94,7 +106,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		g.servePeer(uid, s, "ws")
+		g.servePeer(uid, s, "ws", isAdmin(r))
 	case r.Method == "POST" && strings.HasPrefix(path, "/bridge/"):
 		g.bridge(w, r, uid, strings.TrimPrefix(path, "/bridge/"))
 	case path == "/meta" && r.Method == "GET":
@@ -126,7 +138,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
+func (g *Gateway) servePeer(uid string, s *link.Socket, transport string, admin bool) {
 	g.trackDevice(uid, s, transport)
 	var published string
 	defer func() {
@@ -154,8 +166,12 @@ func (g *Gateway) servePeer(uid string, s *link.Socket, transport string) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/forward-") || strings.HasPrefix(r.URL.Path, "/f/") {
-			g.forward(w, r, uid, s)
+		if strings.HasPrefix(r.URL.Path, "/forward-") || strings.HasPrefix(r.URL.Path, "/f/") || g.ports != nil && strings.HasPrefix(r.URL.Path, "/web/") {
+			g.forward(w, r, uid, s, admin)
+			return
+		}
+		if g.ports != nil {
+			http.NotFound(w, r)
 			return
 		}
 		key := r.Header.Get(link.ShareHeader)

@@ -1,3 +1,14 @@
+# Fn统一网关
+
+当前是独立开发分支 `fn-gateway`，面向 fnOS 和 Windows。原项目 [FnGit Link 位于 main](https://github.com/Wait-R/FnGit-Link/tree/main)，两款应用可以分开安装。此分支不升级旧应用、迁移仓库或启动 GitHub 同步。
+
+在 fnOS 桌面打开 **Fn统一网关**，填写飞牛本机 HTTP 端口，点 **发布端口**。需要分享电脑服务时，在 Windows 版中发布。访问电脑登录同一飞牛账号后，可用固定链接打开网页、调用 API 或连接大模型。飞牛本机端口只允许同一管理员账号使用。
+
+[使用说明](docs/Fn统一网关-使用说明.md) · [验收记录](docs/Fn统一网关-验收记录.md) · [开发交接](docs/HANDOFF.md)
+
+<details>
+<summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
+
 # FnGit Link 0.4.4-3
 
 **换电脑继续开发** 请先读 [开发交接与新机自检](docs/HANDOFF.md)。文档包含源码基线、环境配置、测试与打包命令、代码入口和待验收事项。
@@ -163,3 +174,5 @@ go test ./internal/client -v -count=1 -timeout 5m
 ```
 
 源代码在 `desktop/`、`cmd/`、`internal/` 和 `package/`。打包脚本会生成 Windows 单文件应用、Linux x64 应用、未签名的本地测试 FPK、完整压缩包、源码包和第三方声明。构建后的 FPK 需重新核对指纹并按飞牛应用中心提示处理。
+
+</details>

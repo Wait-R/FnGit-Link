@@ -56,8 +56,12 @@ func (g *Gateway) profileID(uid string) (string, error) {
 }
 
 // These endpoints are only reachable from the paired desktop multiplexer.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s *link.Socket) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s *link.Socket, admin bool) {
 	path := r.URL.Path
+	if g.ports != nil && g.loadPorts(uid) != nil {
+		http.Error(w, "端口配置不可读", 503)
+		return
+	}
 	if path == "/forward-list" && r.Method == "GET" {
 		id, err := g.profileID(uid)
 		if err != nil {
@@ -75,6 +79,13 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		self.alias = alias
 		g.devices[s] = self
 		counts := map[*link.Socket]int{}
+		if admin {
+			for _, p := range g.ports[uid] {
+				if p.Enabled {
+					info.Services = append(info.Services, link.Listing{ID: p.ID, Name: p.Name, Device: "飞牛 NAS", NAS: true})
+				}
+			}
+		}
 		for key, row := range g.forwards {
 			if strings.HasPrefix(key, uid+"/") && !row.owner.IsClosed() {
 				item := row.service
@@ -101,7 +112,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		json.NewEncoder(w).Encode(info)
 		return
 	}
-	if strings.HasPrefix(path, "/f/") {
+	web := g.ports != nil && strings.HasPrefix(path, "/web/")
+	if web || strings.HasPrefix(path, "/f/") {
 		id, rest := link.ForwardPath(path)
 		if !keyPattern.MatchString(id) {
 			http.NotFound(w, r)
@@ -109,9 +121,18 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 		}
 		g.mu.Lock()
 		peer := g.forwards[uid+"/"+id].owner
+		local := g.localByID(uid, id)
 		g.mu.Unlock()
+		if local != nil && admin {
+			local.serve(g.pace.Forward(w, r), r, web)
+			return
+		}
 		if peer == nil || peer.IsClosed() {
-			http.Error(w, "FnGit Link: service offline", 503)
+			http.Error(w, "服务不在线或当前账号无权使用", 503)
+			return
+		}
+		if web {
+			link.RelayWebsite(g.pace.Forward(w, r), r, peer.Transport, id)
 			return
 		}
 		link.Proxy(g.pace.Forward(w, r), r, peer.Transport, "link", "/f/"+id+rest, id)
@@ -130,24 +151,26 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, uid string, s 
 			http.Error(w, "invalid service", 400)
 			return
 		}
+		if g.ports != nil {
+			defer g.locks.take("ports/"+uid, true, false)()
+		}
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if g.localByID(uid, id) != nil {
+			http.Error(w, "already published", 409)
+			return
+		}
 		other := g.forwards[key].owner
 		if other != nil && other != s && !other.IsClosed() {
 			http.Error(w, "already published", 409)
 			return
 		}
-		count := 0
-		for k := range g.forwards {
-			if strings.HasPrefix(k, uid+"/") {
-				count++
-			}
-		}
-		if other == nil && count >= link.MaxForwards {
+		if (other == nil || other.IsClosed()) && g.onlineCount(uid) >= link.MaxForwards {
 			http.Error(w, "service limit", 429)
 			return
 		}
 		meta.Device = ""
+		meta.NAS = false
 		g.forwards[key] = registration{s, meta}
 	case "/forward-stop":
 		g.mu.Lock()

@@ -30,10 +30,15 @@ func (g *Gateway) LoadHelpers(dir, version string) error {
 		return errors.New("invalid helper version")
 	}
 	index := downloads{Version: version}
-	for _, spec := range []struct{ platform, file, name string }{
+	type binary struct{ platform, file, name string }
+	specs := []binary{
 		{"windows-x64", "FnGit-Link.exe", "FnGit-Link-" + version + "-windows-x64.exe"},
 		{"linux-amd64", "fngit-link-linux-amd64", "fngit-link-" + version + "-linux-amd64"},
-	} {
+	}
+	if g.ports != nil {
+		specs = []binary{{"windows-x64", "FnGateway.exe", "FnGateway-" + version + "-windows-x64.exe"}}
+	}
+	for _, spec := range specs {
 		path := filepath.Join(dir, spec.file)
 		stat, e := os.Lstat(path)
 		if e != nil {

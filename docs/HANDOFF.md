@@ -1,3 +1,15 @@
+# Fn统一网关 · 开发交接
+
+新应用只在 [fn-gateway 分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 开发。起点为 `main` 的 `62fb374`，历史说明中的 FnGit Link 构建命令、包名、地址和测试设备均不适用于新应用。参见[使用说明](Fn统一网关-使用说明.md)和[验收记录](Fn统一网关-验收记录.md)。
+
+- fnOS 应用模板在 `standalone/package`，标识 `fngateway`，通过 `app.sock` 接入 `/app/fngateway/`。仅由 fnOS 入口提供身份头，禁止把信任这些头的处理器直接对外监听。应用以独立的包用户运行。
+- `cmd/nas --gateway` 跳过 Git 初始化、存储迁移和同步循环。按账号在 `$TRIM_PKGVAR/ports/<UID>/ports.json` 保存规则。启动后首次请求按需加载。损坏配置拒绝覆盖。
+- `internal/gateway/portal.*` 是飞牛管理页，`ports.go` 管理飞牛回环服务。旧应用和新应用共用 `pairing.js` 的 WebSocket 与 HTTP 备用通道。目录由 `forwards.go` 合并。网页经独立的 `*.localhost` 源，程序继续使用 `/f/`，两种流量均需已配对通道。
+- 在 Go 开发环境运行 `go test ./internal/client -run TestUnified -count=1`。只在隔离夹具中模拟登录，不能将模拟身份逻辑打入包内。
+
+<details>
+<summary>展开原 FnGit Link 的历史资料（仅供维护旧版时查阅）</summary>
+
 # FnGit Link 开发交接 · 0.4.4-3 测试版
 
 **从这里开始**　在新电脑上克隆 [Wait-R/FnGit-Link](https://github.com/Wait-R/FnGit-Link) 的 `main`，核对源码基线，先跑本机回归。开发本项目不需要启动「Fn统一网关」、登录 NAS 或配置 GitHub 同步密钥。
@@ -200,3 +212,5 @@ Get-Content -LiteralPath ./dist/SHA256SUMS.txt
 5. **尚待实测。** 原生 Linux 桌面、真实系统重启后的自启动、真实 NAS 跨卷迁移。保持现有仓库位置和系统设置，直到有相应测试安排。
 
 继续阅读 [使用说明](0.4.4-使用说明.md)、[验收记录](0.4.4-验收记录.md) 和 [项目 README](../README.md)。记录结果时区分本机模拟、真实局域网、外网及第三方服务，日志和截图先去除设备标识与登录信息。
+
+</details>

@@ -31,6 +31,7 @@ type savedForward struct {
 type Forward struct {
 	savedForward
 	URL              string
+	WebURL           string `json:",omitempty"`
 	Local, Online    bool
 	Requests, Active int64
 	Watching         bool
@@ -223,7 +224,7 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		c.disconnect()
 		return errors.New("设备或账号已变化，请重新连接")
 	}
-	if c.desktop && c.queue == nil {
+	if c.desktop && !c.unified && c.queue == nil {
 		c.attachQueue(s)
 	}
 	c.fwd.remote = info.Services
@@ -384,6 +385,9 @@ func (c *Client) forwardStatus(st *Status) {
 	}
 	for i := range st.Forwards {
 		row := &st.Forwards[i]
+		if c.unified {
+			row.WebURL = "http://" + c.siteHost(row.ID) + "/"
+		}
 		row.Watching = !c.fwd.prefsError && c.fwd.prefs.Watch[row.ID]
 		if result := c.fwd.checks[row.ID]; row.Online && row.Watching && result != nil {
 			row.Health = result.report
@@ -416,6 +420,9 @@ func fixedLinkRequest(r *http.Request, id string) bool {
 
 func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 	id, _ := link.ForwardPath(r.URL.Path)
+	if c.openWebsite(w, r, id) {
+		return
+	}
 	if !validKey.MatchString(id) || !fixedLinkRequest(r, id) {
 		http.Error(w, "local API clients only", 403)
 		return
@@ -424,7 +431,7 @@ func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 	s := c.peer
 	c.mu.RUnlock()
 	if s == nil || s.IsClosed() {
-		http.Error(w, "FnGit Link offline", 503)
+		http.Error(w, "飞牛连接已断开，请在网关中重新连接", 503)
 		return
 	}
 	if r.ContentLength != 0 && r.ProtoMajor == 1 {
@@ -451,5 +458,9 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	run.requests.Add(1)
 	run.active.Add(1)
 	defer run.active.Add(-1)
+	if c.unified && strings.HasPrefix(r.URL.Path, "/web/") {
+		link.ProxyWebsite(w, r.WithContext(ctx), run.target)
+		return
+	}
 	link.ProxyService(w, r.WithContext(ctx), run.target)
 }

@@ -13,7 +13,11 @@ import (
 type Listing struct {
 	ID, Name string
 	Device   string `json:",omitempty"`
+	NAS      bool   `json:",omitempty"`
 }
+
+const GatewayBase = "/app/fngateway"
+const GatewayPort = 19560
 
 type Device struct {
 	Name, Transport string
@@ -37,7 +41,12 @@ func ValidLabel(s string) bool {
 	return strings.TrimSpace(s) == s && s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 48 && strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) || unicode.In(c, unicode.Cf) }) < 0
 }
 func ForwardPath(path string) (string, string) {
-	id, tail, _ := strings.Cut(strings.TrimPrefix(path, "/f/"), "/")
+	if strings.HasPrefix(path, "/web/") {
+		path = path[5:]
+	} else {
+		path = strings.TrimPrefix(path, "/f/")
+	}
+	id, tail, _ := strings.Cut(path, "/")
 	return id, "/" + tail
 }
 

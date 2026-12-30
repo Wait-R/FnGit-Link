@@ -27,7 +27,12 @@ func main() {
 	noOpen := flag.Bool("no-open", false, "do not open a browser")
 	desktop := flag.Bool("desktop", false, "use the desktop IPC channel")
 	silent := flag.Bool("silent", false, "start the Linux desktop minimized")
+	unified := flag.Bool("gateway", false, "use the standalone HTTP gateway")
 	flag.Parse()
+	if *unified && !*desktop {
+		fmt.Println("请从 Fn统一网关桌面端启动")
+		os.Exit(2)
+	}
 	if *port < 1 || *port > 65535 {
 		fmt.Println("Invalid port")
 		os.Exit(2)
@@ -38,7 +43,14 @@ func main() {
 		fmt.Printf("Port %d unavailable. Use -port 19541 to start another instance.\n", *port)
 		os.Exit(1)
 	}
-	c := client.New(addr)
+	var c *client.Client
+	dir := "FnGitLink"
+	if *unified {
+		dir = "FnGateway"
+		c = client.NewUnified(addr)
+	} else {
+		c = client.New(addr)
+	}
 	defer c.Close()
 	config, err := os.UserConfigDir()
 	if err != nil {
@@ -48,15 +60,15 @@ func main() {
 	if private := os.Getenv("FNGIT_CONFIG_HOME"); private != "" {
 		config = private
 	}
-	c.SetStorage(filepath.Join(config, "FnGitLink", "forwards", strconv.Itoa(*port)))
+	c.SetStorage(filepath.Join(config, dir, "forwards", strconv.Itoa(*port)))
 	key := ""
 	if *desktop || (runtime.GOOS == "linux" && !*noOpen) {
 		key = rand.Text()
 		c.EnableDesktop()
 	}
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if key != "" && (r.URL.Path == "/" || (r.URL.Path == "/api" && r.Header.Get("X-FnGit-Desktop") != key)) {
-			http.Error(w, "Use FnGit Link Desktop", 403)
+		if key != "" && (!*unified || r.Host == addr) && (r.URL.Path == "/" || (r.URL.Path == "/api" && r.Header.Get("X-FnGit-Desktop") != key)) {
+			http.Error(w, "请在桌面应用中操作", 403)
 			return
 		}
 		c.ServeHTTP(w, r)

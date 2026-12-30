@@ -23,11 +23,18 @@ var release string
 func main() {
 	sock := flag.String("socket", "", "fnOS gateway Unix socket")
 	root := flag.String("data", "", "isolated repository directory")
+	unified := flag.Bool("gateway", false, "run the standalone HTTP gateway")
 	flag.Parse()
 	if *sock == "" || *root == "" {
 		log.Fatal("missing --socket or --data")
 	}
-	storage, err := gateway.OpenLocation(*root, os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+	var storage *gateway.Location
+	var err error
+	if *unified {
+		err = os.MkdirAll(*root, 0700)
+	} else {
+		storage, err = gateway.OpenLocation(*root, os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -55,8 +62,13 @@ func main() {
 	syncCtx, cancelSync := context.WithCancel(context.Background())
 	defer cancelSync()
 	go func() {
-		g := gateway.New(storage.Activate())
-		g.SetLocation(storage)
+		var g *gateway.Gateway
+		if *unified {
+			g = gateway.NewUnified(*root)
+		} else {
+			g = gateway.New(storage.Activate())
+			g.SetLocation(storage)
+		}
 		if release != "" {
 			exe, err := os.Executable()
 			if err != nil {
@@ -67,7 +79,9 @@ func main() {
 			}
 		}
 		ready.Store(g)
-		g.SyncLoop(syncCtx)
+		if !*unified {
+			g.SyncLoop(syncCtx)
+		}
 	}()
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g := ready.Load(); g != nil {
@@ -75,7 +89,7 @@ func main() {
 			return
 		}
 		w.Header().Set("Retry-After", "10")
-		http.Error(w, "FnGit Link 正在启动或迁移数据，请稍后重试", 503)
+		http.Error(w, "应用正在启动，请稍后重试", 503)
 	}), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 70 * time.Second}
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)

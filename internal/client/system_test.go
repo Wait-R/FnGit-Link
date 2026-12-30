@@ -74,7 +74,7 @@ func pairAt(t *testing.T, origin, uid, storage, addr string) (*Client, string) {
 // 重连沿用同一助手实例。可在模拟浏览器的下行方向限速或断开，生产代码不需要测试开关。
 func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstream func(int) bool) {
 	t.Helper()
-	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", origin, link.Base)
+	payload := fmt.Sprintf("{\"action\":\"connect\",\"url\":\"%s%s/\"}", origin, c.base())
 	req, e := http.NewRequest("POST", base+"/api", strings.NewReader(payload))
 	must(t, e)
 	req.Header.Set("Origin", base)
@@ -104,7 +104,7 @@ func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstre
 		t.Cleanup(func() { ws.CloseNow() })
 		return ws
 	}
-	open, err := http.NewRequest("POST", origin+link.Base+"/bridge/ticket", nil)
+	open, err := http.NewRequest("POST", origin+c.base()+"/bridge/ticket", nil)
 	must(t, err)
 	open.Header.Set("Origin", origin)
 	open.Header.Set("X-FnGit-Origin", origin)
@@ -114,7 +114,7 @@ func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstre
 	defer info.Body.Close()
 	var token struct{ ID string }
 	must(t, json.NewDecoder(info.Body).Decode(&token))
-	a := dial(origin+link.Base+"/link", http.Header{"Origin": {origin}, "X-Trim-Userid": {uid}}, "fngit-v1", token.ID)
+	a := dial(origin+c.base()+"/link", http.Header{"Origin": {origin}, "X-Trim-Userid": {uid}}, "fngit-v1", token.ID)
 	b := dial(base+"/pair", http.Header{"Origin": {origin}})
 	must(t, b.Write(ctx, websocket.MessageText, []byte(ticket)))
 	relay := func(src, dst *websocket.Conn) {

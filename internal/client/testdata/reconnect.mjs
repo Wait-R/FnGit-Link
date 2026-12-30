@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 
 const html=readFileSync(new URL('../../gateway/gateway.html',import.meta.url),'utf8')
-const script=html.match(/<script>([\s\S]+?)<\/script>/)[1]
+const script=html.replace('/*__PAIRING__*/',readFileSync(new URL('../../gateway/pairing.js',import.meta.url),'utf8')).match(/<script>([\s\S]+?)<\/script>/)[1]
 const key='A'.repeat(26)
 for(const scenario of ['timer','online','stop','pagehide','initial']){
   let offline=scenario==='initial', count=0, timer=0

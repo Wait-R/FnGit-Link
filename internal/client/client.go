@@ -45,6 +45,7 @@ type Status struct {
 	Requests   int64
 }
 type Client struct {
+	unified     bool
 	pace        link.Pacer
 	offer       string
 	waitUntil   time.Time
@@ -85,10 +86,11 @@ func (c *Client) status() Status {
 	}
 	return st
 }
-func originOf(raw string) (string, error) {
+func originOf(raw string) (string, error) { return originAt(raw, link.Base) }
+func originAt(raw, base string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (strings.TrimRight(u.Path, "/") != link.Base && strings.TrimRight(u.Path, "/") != "") {
-		return "", errors.New("请复制登录后的 FnGit Link 应用地址，不要使用 FN ID 短网址")
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (strings.TrimRight(u.Path, "/") != base && strings.TrimRight(u.Path, "/") != "") {
+		return "", errors.New("请使用已登录的飞牛应用地址，或在桌面应用内输入 FN Connect 入口")
 	}
 	if !hostPattern.MatchString(u.Hostname()) || u.Host == "fnos.net" || strings.HasSuffix(u.Host, ":") {
 		return "", errors.New("请使用飞牛设备的完整应用域名")
@@ -105,6 +107,10 @@ func originOf(raw string) (string, error) {
 	return u.Scheme + "://" + strings.ToLower(u.Host), nil
 }
 func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if c.unified && r.Host != c.addr {
+		c.website(w, r)
+		return
+	}
 	if !link.LocalOnly(r, c.addr) {
 		http.Error(w, "loopback only", 403)
 		return
@@ -113,6 +119,10 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	path := r.URL.Path
+	if c.unified && path != "/pair" && path != "/api" && !strings.HasPrefix(path, "/f/") {
+		http.NotFound(w, r)
+		return
+	}
 	switch {
 	case path == "/" && r.Method == "GET":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -188,6 +198,14 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "配置无效", 400)
 			return
 		}
+		if c.unified {
+			switch in.Action {
+			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "forward-probe", "device-name", "forward-watch", "watch-clear", "bandwidth", "diagnose":
+			default:
+				http.Error(w, "不支持的网关操作", 400)
+				return
+			}
+		}
 		if c.desktop && (in.Action == "diagnose" || in.Action == "forward-probe") {
 			var report string
 			if in.Action == "forward-probe" {
@@ -223,7 +241,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.pace.Set(*in.Rate)
 			}
 		case "validate":
-			value, e := originOf(in.URL)
+			value, e := originAt(in.URL, c.base())
 			if e != nil {
 				http.Error(w, e.Error(), 400)
 				return
@@ -267,13 +285,13 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.mu.Unlock()
 		case "connect":
 			var origin string
-			if origin, err = originOf(in.URL); err == nil {
+			if origin, err = originAt(in.URL, c.base()); err == nil {
 				c.disconnect()
 				c.mu.Lock()
 				c.origin = origin
 				c.ticket = rand.Text()
 				_, port, _ := net.SplitHostPort(c.addr)
-				redirect = origin + link.Base + "/#pair=" + port + "." + c.ticket
+				redirect = origin + c.base() + "/#pair=" + port + "." + c.ticket
 				c.mu.Unlock()
 			}
 		case "disconnect":
@@ -519,7 +537,7 @@ func (c *Client) start(ctx context.Context, mode string, port int, key string) e
 	return nil
 }
 func (c *Client) provide(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/f/") {
+	if strings.HasPrefix(r.URL.Path, "/f/") || c.unified && strings.HasPrefix(r.URL.Path, "/web/") {
 		id, _ := link.ForwardPath(r.URL.Path)
 		if id == r.Header.Get(link.ShareHeader) {
 			c.provideForward(w, r)

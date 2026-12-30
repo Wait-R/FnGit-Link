@@ -114,9 +114,10 @@ func (g *Gateway) bridge(w http.ResponseWriter, r *http.Request, uid, operation 
 				http.Error(w, "Cannot start channel", 500)
 				return
 			}
+			admin := isAdmin(r)
 			go func() {
 				defer g.drop(id, c)
-				g.servePeer(uid, s, "http")
+				g.servePeer(uid, s, "http", admin)
 			}()
 		}
 		u, _ := url.Parse(origin)

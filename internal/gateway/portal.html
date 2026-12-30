@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Fn统一网关</title>
+ <link rel="stylesheet" href="/app/fngateway/portal.css">
+ <script defer src="/app/fngateway/portal.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="brand" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#225ae7"/><path d="M9 24V15a5 5 0 0 1 5-5h9M27 12v9a5 5 0 0 1-5 5h-9M13 19h10" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round"/><circle cx="9" cy="25" r="3.1" fill="#85f1dd"/><circle cx="27" cy="11" r="3.1" fill="#85f1dd"/></symbol>
+ <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.1M7 17h.1M13 7h4M13 17h4"/></symbol>
+ <symbol id="pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5v-.5A1.5 1.5 0 0 0 14.5 3h-10A1.5 1.5 0 0 0 3 4.5v10A1.5 1.5 0 0 0 4.5 16H5"/></symbol>
+ <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6m-10 8v-6h6M5 8a8 8 0 0 1 15 2M4 14a8 8 0 0 0 15 2"/></symbol>
+ <symbol id="add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<header><div class="wrap head">
+ <svg class="mark"><use href="#brand"/></svg><strong>Fn统一网关</strong><span class="tag">飞牛端</span>
+ <div class="spacer"></div><span id="connection">正在连接</span>
+ <button id="guide"><svg><use href="#download"/></svg>连接 Windows</button>
+</div></header>
+<main class="wrap" id="main">
+ <div class="title"><div><h1>端口共享</h1><p>通过 FN Connect，在登录同一飞牛账号的电脑上访问网页、API 和大模型服务。</p></div></div>
+ <section class="panel publish" id="publish" hidden>
+  <form id="form">
+   <label>飞牛本机端口<span class="field"><span>127.0.0.1</span><b>:</b><input type="text" inputmode="numeric" id="port" placeholder="8080" maxlength="5" pattern="[0-9]{1,5}" required autocomplete="off"></span></label>
+   <label>服务名称 <small>选填</small><input id="name" maxlength="48" placeholder="例如  知识库、模型服务" autocomplete="off"></label>
+   <button class="primary" id="create"><svg><use href="#add"/></svg>发布端口</button>
+  </form>
+  <p class="hint">将共享此端口的所有路径。仅发布你信任的 HTTP 服务，请保留服务自身的登录或密钥校验。</p>
+ </section>
+ <p id="notice" hidden role="status"></p>
+ <section id="directory" class="panel">
+  <div class="controls">
+   <div id="tabs" role="group" aria-label="服务来源">
+    <button aria-pressed="true" data-tab="all">全部 <span>0</span></button>
+    <button aria-pressed="false" data-tab="nas">飞牛 <span>0</span></button>
+    <button aria-pressed="false" data-tab="pc">电脑 <span>0</span></button>
+   </div>
+   <div class="spacer"></div>
+   <button id="reload" title="刷新服务列表"><svg><use href="#refresh"/></svg>刷新</button>
+  </div>
+  <div id="list"></div>
+  <div id="empty" hidden>
+   <svg viewBox="0 0 198 64" aria-hidden="true"><path d="M36 32h126" stroke="currentColor" stroke-dasharray="3 5" stroke-width="2"/><circle cx="99" cy="32" r="30" fill="currentColor" opacity=".08"/><use href="#brand" x="79" y="12" width="40" height="40"/><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><use href="#server" x="4" y="16" width="32" height="32"/><use href="#pc" x="162" y="16" width="32" height="32"/></g></svg>
+   <h2 id="emptyTitle">还没有共享的服务</h2><p id="emptyText"></p>
+  </div>
+  <footer><span id="devices"></span><span>约 15 秒自动刷新</span></footer>
+ </section>
+ <aside><strong>怎样使用固定链接？</strong><p>先在访问端启动 Windows 版 Fn统一网关并登录。网页链接在浏览器打开，API 链接供程序调用，模型地址可直接填入兼容 OpenAI 的客户端。</p><button id="help">查看连接步骤 →</button></aside>
+</main>
+<main id="pair" class="wrap" hidden><section class="panel"><h1 id="title">连接电脑</h1><p id="intro">请等待飞牛确认连接。</p><h2 id="state"></h2><p id="msg"></p><button id="end" hidden>断开此连接</button></section></main>
+<dialog id="modal"><div class="controls"><h2 id="caption"></h2><div class="spacer"></div><button id="close" title="关闭" aria-label="关闭"><svg><use href="#close"/></svg></button></div><div id="body"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
