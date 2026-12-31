@@ -705,3 +705,72 @@ func TestDesktopUpdatesRuntimeCorruptionAndInUseRetention(t *testing.T) {
 	_ = fmt.Sprint
 	_ = link.GatewayBase
 }
+
+func TestDesktopUpdatesRetryPartialList(t *testing.T) {
+	f := newDesktopFixture(t)
+	f.publish("0.3.2", "0.3.0", "新版本", peBytes("032"))
+	g := f.gateway("0.3.1", "0.3.1")
+	key := rel.Tag("0.3.2") + "/update.json"
+	var saved []byte
+	f.set(func(fx *desktopFixture) { fx.etag = "rev1"; saved = fx.assets[key]; delete(fx.assets, key) })
+	g.desktop.Check(t.Context())
+	waitIdleDownloads(t, g)
+	if desktopStatus(t, g, "true").LastError == "" {
+		t.Fatal("未报告临时错误")
+	}
+	f.set(func(fx *desktopFixture) { fx.assets[key] = saved })
+	g.desktop.Check(t.Context())
+	waitIdleDownloads(t, g)
+	if s := desktopStatus(t, g, "true"); s.Recommended.Version != "0.3.2" || s.LastError != "" {
+		t.Errorf("列表未变时仍应重试清单，实际 %s %s", s.Recommended.Version, s.LastError)
+	}
+}
+
+func TestDesktopUpdatesOlderCompatible(t *testing.T) {
+	f := newDesktopFixture(t)
+	f.publish("0.3.2", "0.3.0", "可用", peBytes("032"))
+	for i := 0; i < 12; i++ {
+		f.publish(fmt.Sprintf("0.4.%d", i), "0.4.0", "需升级飞牛", peBytes("04"))
+	}
+	g := f.gateway("0.3.1", "0.3.1")
+	checkAndWait(t, g)
+	waitIdleDownloads(t, g)
+	if s := desktopStatus(t, g, "true"); s.Recommended.Version != "0.3.2" || s.LatestVersion != "0.4.11" {
+		t.Errorf("应从第 13 个发布取得兼容包并提示最新版本，实际 %s %s", s.Recommended.Version, s.LatestVersion)
+	}
+}
+
+func TestDesktopUpdatesBuiltinReleaseLink(t *testing.T) {
+	f := newDesktopFixture(t)
+	f.publish("0.3.1", "0.3.0", "首版", peBytes("builtin"))
+	g := f.gateway("0.3.1", "0.3.1")
+	checkAndWait(t, g)
+	waitIdleDownloads(t, g)
+	s := desktopStatus(t, g, "true")
+	if !s.Recommended.Builtin || s.Recommended.Cached || s.Recommended.GitHubURL != f.src.AssetURL("0.3.1", rel.FileName("0.3.1")) || s.Recommended.Notes != "首版" || s.PendingVersion != "" {
+		t.Fatal("同版本同摘要未合并直连信息")
+	}
+	f.publish("0.3.1", "0.3.0", "不匹配", peBytes("other"))
+	checkAndWait(t, g)
+	if s := desktopStatus(t, g, "true"); s.Recommended.GitHubURL != "" {
+		t.Fatal("同版本不同摘要不应提供直连")
+	}
+}
+
+func TestDesktopUpdatesRejectInvalidDownload(t *testing.T) {
+	f := newDesktopFixture(t)
+	g := f.gateway("0.3.1", "0.3.1")
+	g.desktop.settings.AutoDownload = false
+	f.publish("0.3.2", "0.3.0", "新版", peBytes("032"))
+	checkAndWait(t, g)
+	for _, body := range []string{"", "null", `{"Versio":"0.3.1"}`, `{}{}`, `{"Version":42}`, `{"Version":null}`, `{"Version":"0.3.2","Version":"0.3.2"}`, `{}bad`} {
+		w := desktopCall(t, g, "POST", "/v1/desktop/download", "true", body)
+		if w.Code != 400 {
+			t.Errorf("错误请求 %q 未被拒绝，状态码 %d", body, w.Code)
+		}
+	}
+	waitIdleDownloads(t, g)
+	if desktopStatus(t, g, "true").Recommended.Version != "0.3.1" {
+		t.Fatal("无效请求触发了缓存")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -373,6 +374,7 @@ type Candidate struct {
 	Manifest
 	Tag         string
 	PublishedAt string
+	Prerelease  bool
 	GitHubURL   string
 	// RawManifest 与 Signature 是签名清单原始字节，供缓存到磁盘后重启复验；不参与 JSON 序列化。
 	RawManifest []byte `json:"-"`
@@ -384,6 +386,9 @@ type DiscoverOptions struct {
 	ETag              string
 	MaxPages          int
 	MaxCandidates     int
+	// 飞牛只需要最高兼容版、最新版本及与内置文件相同的发布。
+	ServerVersion  string
+	BuiltinVersion string
 }
 
 type DiscoverResult struct {
@@ -409,8 +414,14 @@ func Discover(ctx context.Context, src *Source, verifier Verifier, opt DiscoverO
 	}
 	limit := opt.MaxCandidates
 	if limit <= 0 {
-		limit = 12
+		limit = MaxReleases
 	}
+	sort.SliceStable(list.Releases, func(i, j int) bool {
+		a, _ := VersionFromTag(list.Releases[i].TagName)
+		b, _ := VersionFromTag(list.Releases[j].TagName)
+		return Compare(a, b) > 0
+	})
+	compatibleFound := false
 	found := map[string]Candidate{}
 	seen := map[string]bool{}
 	warnings := 0
@@ -419,8 +430,11 @@ func Discover(ctx context.Context, src *Source, verifier Verifier, opt DiscoverO
 			continue
 		}
 		version, ok := VersionFromTag(rel.TagName)
-		if !ok || seen[version] {
+		if !ok || seen[version] || (compatibleFound && version != opt.BuiltinVersion) {
 			continue
+		}
+		if len(found) >= limit && (opt.ServerVersion == "" || compatibleFound) {
+			break
 		}
 		seen[version] = true
 		assets := map[string]Asset{}
@@ -467,10 +481,10 @@ func Discover(ctx context.Context, src *Source, verifier Verifier, opt DiscoverO
 			warnings++
 			continue
 		}
-		if len(found) >= limit {
-			continue
+		if ValidVersion(opt.ServerVersion) && Compare(opt.ServerVersion, manifest.MinFnOS) >= 0 {
+			compatibleFound = true
 		}
-		found[version] = Candidate{Manifest: manifest, Tag: rel.TagName, PublishedAt: rel.PublishedAt, GitHubURL: src.AssetURL(version, FileName(version)), RawManifest: append([]byte(nil), manifestData...), Signature: string(sigData)}
+		found[version] = Candidate{Manifest: manifest, Prerelease: rel.Prerelease, Tag: rel.TagName, PublishedAt: rel.PublishedAt, GitHubURL: src.AssetURL(version, FileName(version)), RawManifest: append([]byte(nil), manifestData...), Signature: string(sigData)}
 	}
 	res := DiscoverResult{ETag: list.ETag, Warnings: warnings}
 	for _, c := range found {

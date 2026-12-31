@@ -356,7 +356,11 @@ func (m *desktopManager) cachedView(p *cachedDesktop, builtinVersion string) des
 }
 
 func (m *desktopManager) builtinView(pkg helperPackage, version string) desktopVersionView {
-	return desktopVersionView{Version: version, Name: pkg.Name, Size: pkg.Size, SHA256: pkg.SHA256, Source: "builtin", Builtin: true, Compatible: true, Downloadable: true}
+	view := desktopVersionView{Version: version, Name: pkg.Name, Size: pkg.Size, SHA256: pkg.SHA256, Source: "builtin", Builtin: true, Compatible: true, Downloadable: true}
+	if c, ok := m.discovered[version]; ok && c.SHA256 == pkg.SHA256 && c.Size == pkg.Size && m.compatible(c.MinFnOS) {
+		view.GitHubURL, view.Notes, view.MinFnOS = c.GitHubURL, c.Notes, c.MinFnOS
+	}
+	return view
 }
 
 func (m *desktopManager) recommendedViewLocked() desktopVersionView {
@@ -509,7 +513,8 @@ func (m *desktopManager) runCheck() error {
 	} else {
 		v = rel.DefaultVerifier()
 	}
-	res, err := rel.Discover(ctx, src, v, rel.DiscoverOptions{ETag: etag})
+	_, builtin, _ := m.builtinPackage()
+	res, err := rel.Discover(ctx, src, v, rel.DiscoverOptions{ETag: etag, ServerVersion: m.g.releaseVersion(), BuiltinVersion: builtin})
 	now = m.now()
 	m.mu.Lock()
 	if err != nil {
@@ -562,6 +567,8 @@ func (m *desktopManager) runCheck() error {
 		m.etag = res.ETag
 		m.lastCheck = now.Unix()
 		if warnings > 0 {
+			// 列表的 ETag 不反映附件的临时读取失败，必须重新拉清单。
+			m.etag = ""
 			m.lastError = "部分发布清单或附件未通过校验，已忽略这些版本；当前继续提供已验证的安装包。"
 		} else {
 			m.lastError = ""
@@ -984,6 +991,10 @@ func (g *Gateway) desktopHTTP(w http.ResponseWriter, r *http.Request, uid, path 
 	case "/v1/desktop/check":
 		ctx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
 		defer cancel()
+		// 管理员手动刷新不复用上一次的列表条件。
+		m.mu.Lock()
+		m.etag = ""
+		m.mu.Unlock()
 		m.Check(ctx)
 	case "/v1/desktop/settings":
 		var in struct {
@@ -1016,23 +1027,32 @@ func (g *Gateway) desktopHTTP(w http.ResponseWriter, r *http.Request, uid, path 
 		}
 		m.poke()
 	case "/v1/desktop/download":
-		var in struct {
-			Version string `json:"Version"`
-		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil && dec.Decode(&struct{}{}) != io.EOF {
+		start, err := dec.Token()
+		if err != nil || start != json.Delim('{') {
+			problem(w, 400, "请求格式错误")
+			return
+		}
+		var requested string
+		if dec.More() {
+			key, e := dec.Token()
+			if e != nil || key != "Version" || dec.Decode(&requested) != nil || !rel.ValidVersion(requested) {
+				problem(w, 400, "请指定有效的客户端版本")
+				return
+			}
+		}
+		if end, e := dec.Token(); e != nil || end != json.Delim('}') || dec.Decode(&struct{}{}) != io.EOF {
 			problem(w, 400, "请求格式错误")
 			return
 		}
 		m.mu.Lock()
 		m.reconcileLocked()
 		var chosen *rel.Candidate
-		if m.pending != nil && (in.Version == "" || in.Version == m.pending.Version) {
+		if m.pending != nil && (requested == "" || requested == m.pending.Version) {
 			cc := *m.pending
 			chosen = &cc
-		} else if in.Version != "" {
-			if c, ok := m.discovered[in.Version]; ok && m.compatible(c.MinFnOS) {
+		} else if requested != "" {
+			if c, ok := m.discovered[requested]; ok && m.compatible(c.MinFnOS) {
 				cc := c
 				chosen = &cc
 			}

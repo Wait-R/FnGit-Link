@@ -275,7 +275,7 @@ if(match){
     const d=await api('desktop',null,20000)
     st=d;refs.err.hidden=true
     if(!st.Recommended||!st.Recommended.Version){
-     if(st.LatestVersion&&st.LatestGitHubURL){
+     if(st.LatestCompatible&&st.LatestVersion&&st.LatestGitHubURL){
       st.UpdateAvailable=true;st.PendingVersion=st.LatestVersion
      }
     }
