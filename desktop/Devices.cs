@@ -524,12 +524,12 @@ namespace FnGit {
   }
   // 仅本机自检：使用合成更新状态核对横幅、设置和状态文本，不访问网络。
   async Task TestUpdates(){
-   foreach(string name in new[]{"UpdateBanner","UpdateText","UpdateDetail","UpdateNow","UpdateCard","UpdateStatusText","UpdateCheck","UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive","UpdRollbackOnFailure"}){
+   foreach(string name in new[]{"UpdateBanner","UpdateText","UpdateDetail","UpdateNow","UpdateCard","UpdateStatusText","UpdateCheck","UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive"}){
     if(Find<FrameworkElement>(name)==null)throw new Exception("缺少更新控件 "+name);
    }
    if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Collapsed)throw new Exception("更新横幅默认未隐藏");
    if(Find<Border>("UpdateCard").Visibility==Visibility.Collapsed)throw new Exception("更新设置卡片未显示");
-   var fake=new Reply{Update=new UpdateState{Enabled=true,CurrentVersion="0.3.1",HasUpdate=true,Ready=false,Downloading=false,Phase="available",LatestVersion="0.3.2",LatestMinFnOS="0.4.4",Notes="修复若干问题\n改进下载",Size=10485760,Downloaded=0,SHA256=new string('A',64),ActiveConnections=0,Settings=new UpdateSettings{AutoCheck=true,AutoDownload=true,AutoInstall=false,StableOnly=true,DelayOnActive=true,RollbackOnFailure=true}}};
+   var fake=new Reply{Update=new UpdateState{Enabled=true,CurrentVersion="0.3.1",HasUpdate=true,Ready=false,Downloading=false,Phase="available",LatestVersion="0.3.2",LatestMinFnOS="0.4.4",Notes="修复若干问题\n改进下载",Size=10485760,Downloaded=0,SHA256=new string('A',64),ActiveConnections=0,Settings=new UpdateSettings{AutoCheck=true,AutoDownload=true,AutoInstall=false,StableOnly=true,DelayOnActive=true}}};
    RenderUpdate(fake);
    if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Visible)throw new Exception("发现新版本时未显示更新横幅");
    if(!Label("UpdateText").Text.Contains("新版本"))throw new Exception("更新横幅标题异常");
@@ -551,6 +551,9 @@ namespace FnGit {
    fake.Update.HasUpdate=false;fake.Update.Ready=false;fake.Update.InstallResult=new UpdateInstallResult{version="0.3.1",ok=true,rolledBack=false,message="",time=1700000001};
    RenderUpdate(fake);
    if(Find<StackPanel>("UpdateBanner").Visibility!=Visibility.Collapsed)throw new Exception("无更新时横幅未隐藏");
+   fake.Update.Phase="upToDate";fake.Update.Requirement="需要飞牛端 0.4.4";
+   RenderUpdate(fake);
+   if(!Label("UpdateStatusText").Text.Contains(fake.Update.Requirement)||Label("UpdateStatusText").Text.Contains("已是最新"))throw new Exception("未正确显示兼容要求");
    Render(await Api(new{action="status"}));
   }
   async Task TestFixture(){

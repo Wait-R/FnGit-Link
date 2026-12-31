@@ -52,37 +52,39 @@ type Status struct {
 	Update     *UpdateStatus `json:",omitempty"`
 }
 type Client struct {
-	unified     bool
-	pace        link.Pacer
-	offer       string
-	waitUntil   time.Time
-	fwd         forwarding
-	addr        string
-	actions     sync.Mutex
-	downloadMu  sync.RWMutex
-	partsMu     sync.Mutex
-	activeParts map[string]bool
-	desktop     bool
-	queue       *downloadQueue
-	workers     sync.WaitGroup
-	mu          sync.RWMutex
-	peer        *link.Socket
-	traffic     *meter
-	paired      bool
-	reconnects  int
-	generation  uint64
-	lastFailure string
-	ticket      string
-	origin      string
-	mode        string
-	port        int
-	key         string
-	listener    *http.Server
-	live        context.Context
-	stopLive    context.CancelFunc
-	count       atomic.Int64
-	active      atomic.Int64
-	update      atomic.Pointer[updateManager]
+	unified      bool
+	pace         link.Pacer
+	offer        string
+	waitUntil    time.Time
+	fwd          forwarding
+	addr         string
+	actions      sync.Mutex
+	downloadMu   sync.RWMutex
+	partsMu      sync.Mutex
+	activeParts  map[string]bool
+	desktop      bool
+	queue        *downloadQueue
+	workers      sync.WaitGroup
+	mu           sync.RWMutex
+	peer         *link.Socket
+	traffic      *meter
+	paired       bool
+	reconnects   int
+	generation   uint64
+	lastFailure  string
+	ticket       string
+	origin       string
+	mode         string
+	port         int
+	key          string
+	listener     *http.Server
+	live         context.Context
+	stopLive     context.CancelFunc
+	count        atomic.Int64
+	activityMu   sync.Mutex
+	handoffUntil time.Time
+	active       atomic.Int64
+	update       atomic.Pointer[updateManager]
 }
 
 func New(addr string) *Client { return &Client{addr: addr} }
@@ -99,6 +101,11 @@ func (c *Client) status() Status {
 
 // enterActive 在代理/连接期间递增全局活动连接计数，返回的函数用于 defer 递减。
 func (c *Client) enterActive() func() {
+	c.activityMu.Lock()
+	defer c.activityMu.Unlock()
+	if time.Now().Before(c.handoffUntil) {
+		return nil
+	}
 	c.active.Add(1)
 	return func() { c.active.Add(-1) }
 }
@@ -212,6 +219,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Pin                                 *bool
 			Port                                int
 			Settings                            *UpdateSettings
+			Install                             *installRequest
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "配置无效", 400)
@@ -219,14 +227,14 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare":
+			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare", "update-handoff", "update-resume":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
 				return
 			}
 			if strings.HasPrefix(in.Action, "update-") {
 				// 更新检查/下载只异步执行，不占用 actions 锁，避免阻塞转发、配对与连接。
-				c.updateAPI(w, r, in.Action, in.Settings)
+				c.updateAPI(w, r, in.Action, in.Settings, in.Install)
 				return
 			}
 		}

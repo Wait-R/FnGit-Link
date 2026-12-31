@@ -363,12 +363,12 @@ func TestUpdateSettingsDefaultsAndPersist(t *testing.T) {
 	if !st.Enabled || st.CurrentVersion != "0.3.1" || st.Phase != "idle" || st.HasUpdate || st.Ready || st.Checking || st.Downloading || st.LastCheck != 0 || st.LastAttempt != 0 || st.LastError != "" || st.ActiveConnections != 0 {
 		t.Fatalf("初始状态不符: %+v", st)
 	}
-	wantDefault := UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	wantDefault := UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	if st.Settings != wantDefault {
 		t.Fatalf("默认设置不符: %+v", st.Settings)
 	}
 	operate(t, base, `{"action":"update-settings"}`, 400)
-	custom := UpdateSettings{AutoCheck: false, AutoDownload: false, AutoInstall: true, StableOnly: false, DelayOnActive: false, RollbackOnFailure: false}
+	custom := UpdateSettings{AutoCheck: false, AutoDownload: false, AutoInstall: true, StableOnly: false, DelayOnActive: false}
 	st = setUpdateSettingsAction(t, base, custom)
 	if st.Settings != custom {
 		t.Fatalf("设置未生效: %+v", st.Settings)
@@ -430,7 +430,7 @@ func TestUpdateDiscoverSelection(t *testing.T) {
 	f.addRelease("0.6.0", "0.3.0", "其他项目标签", payload, func(r *release.Release, m *release.Manifest) { r.TagName = "gateway-fnos-v0.6.0" })
 	f.addRelease("0.5.0", "0.3.0", "旧项目标签", payload, func(r *release.Release, m *release.Manifest) { r.TagName = "v0.5.0" })
 	c, base, _ := updateTestClient(t, f, "0.3.1", "")
-	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	setUpdateSettingsAction(t, base, settings)
 	st := checkSettled(t, c, base)
 	if !st.HasUpdate || st.LatestVersion != "0.3.2" || st.LatestMinFnOS != "0.3.0" || st.Requirement == "" || st.Notes != high.Notes || st.Size != high.Size || st.SHA256 != high.SHA256 || st.GitHubURL != f.src.AssetURL("0.3.2", release.FileName("0.3.2")) {
@@ -466,7 +466,7 @@ func TestUpdateDiscoverSelection(t *testing.T) {
 	if st.HasUpdate || st.Phase != "upToDate" || st.LatestVersion != "" || st.LastCheck != f2.now().Unix() {
 		t.Fatalf("同版本不应更新: %+v", st)
 	}
-	if st.Settings != (UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}) {
+	if st.Settings != (UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true}) {
 		t.Fatalf("默认设置意外变化: %+v", st.Settings)
 	}
 }
@@ -551,7 +551,7 @@ func TestUpdateAutoDownloadSettingAndDownloadAction(t *testing.T) {
 	payload := updatePE()
 	f.addRelease("0.3.2", "0.3.0", "说明", payload, nil)
 	c, base, dir := updateTestClient(t, f, "0.3.1", "")
-	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	setUpdateSettingsAction(t, base, settings)
 	st := checkSettled(t, c, base)
 	if !st.HasUpdate || st.Ready || st.Phase != "available" || st.Downloaded != 0 || st.StagedPath != "" {
@@ -576,7 +576,7 @@ func TestUpdateAutoDownloadSettingAndDownloadAction(t *testing.T) {
 	f2 := newUpdateFixture(t)
 	f2.addRelease("0.3.3", "0.3.0", "说明2", payload, nil)
 	c2, base2, _ := updateTestClient(t, f2, "0.3.1", "")
-	settings2 := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	settings2 := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	setUpdateSettingsAction(t, base2, settings2)
 	st = checkSettled(t, c2, base2)
 	if !st.HasUpdate || st.Ready || st.Phase != "available" {
@@ -741,7 +741,7 @@ func TestUpdateCheckConditionalAndErrors(t *testing.T) {
 	f := newUpdateFixture(t)
 	f.addRelease("0.3.2", "0.3.0", "说明", updatePE(), nil)
 	c, base, dir := updateTestClient(t, f, "0.3.1", "")
-	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	setUpdateSettingsAction(t, base, settings)
 	t0 := f.now().Unix()
 	st := checkSettled(t, c, base)
@@ -807,7 +807,7 @@ func TestUpdateConcurrentCheckSingleFlight(t *testing.T) {
 	gate := make(chan struct{})
 	f.setListGate(gate)
 	c, base, _ := updateTestClient(t, f, "0.3.1", "")
-	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 	setUpdateSettingsAction(t, base, settings)
 	type result struct {
 		code int
@@ -904,7 +904,7 @@ func TestUpdateInstallResultAndJSONContract(t *testing.T) {
 	if err := json.Unmarshal(updateRaw["Settings"], &settingsRaw); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"AutoCheck", "AutoDownload", "AutoInstall", "StableOnly", "DelayOnActive", "RollbackOnFailure"} {
+	for _, key := range []string{"AutoCheck", "AutoDownload", "AutoInstall", "StableOnly", "DelayOnActive"} {
 		if _, ok := settingsRaw[key]; !ok {
 			t.Fatalf("Settings 缺少字段 %s", key)
 		}
@@ -1207,5 +1207,60 @@ func TestUpdateStagedCleanup(t *testing.T) {
 		if os.IsNotExist(e) != strings.HasPrefix(file, name) {
 			t.Fatalf("错误清理 %s", file)
 		}
+	}
+}
+
+func TestUpdateHandoff(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.3.2", "0.3.0", "交接测试", nil)
+	c, base, _ := updateTestClient(t, f, "0.3.1", "")
+	checkSettled(t, c, base)
+	s := waitUpdate(t, c, "已就绪", func(s *UpdateStatus) bool { return s.Ready && !s.Downloading })
+	req := installRequest{Generation: c.status().Generation, Version: s.LatestVersion, SHA256: s.SHA256}
+	reserve := func(r installRequest, code int) *UpdateStatus {
+		b, err := json.Marshal(r)
+		must(t, err)
+		return operate(t, base, `{"action":"update-handoff","Install":`+string(b)+"}", code).Update
+	}
+	for _, change := range []func(*installRequest){
+		func(r *installRequest) { r.Generation++ }, func(r *installRequest) { r.Version = "0.3.3" },
+		func(r *installRequest) { r.SHA256 = "" }, func(r *installRequest) { r.Automatic = true },
+	} {
+		other := req
+		change(&other)
+		reserve(other, 409)
+	}
+	operate(t, base, `{"action":"update-prepare"}`, 200)
+	done := c.enterActive()
+	if st := reserve(req, 200); st.Handoff || st.ActiveConnections != 1 {
+		t.Fatal("准备期间进入的连接未获保护")
+	}
+	other := c.enterActive()
+	if other == nil {
+		t.Fatal("等待空闲时不应阻断连接")
+	}
+	other()
+	done()
+	if !reserve(req, 200).Handoff || c.enterActive() != nil {
+		t.Fatal("未保护交接窗口")
+	}
+	reserve(req, 409)
+	operate(t, base, `{"action":"update-resume"}`, 200)
+	done = c.enterActive()
+	if done == nil {
+		t.Fatal("交接取消后仍拒绝新连接")
+	}
+	req.Force = true
+	if !reserve(req, 200).Handoff {
+		t.Fatal("明确允许中断后应能交接")
+	}
+	done()
+	c.activityMu.Lock()
+	c.handoffUntil = time.Now().Add(-time.Second)
+	c.activityMu.Unlock()
+	if done = c.enterActive(); done == nil {
+		t.Fatal("交接超时未恢复")
+	} else {
+		done()
 	}
 }

@@ -54,7 +54,12 @@ func (c *Client) startPort(s *link.Socket, id string, b *binding) {
 				go func() {
 					defer c.workers.Done()
 					defer func() { <-slots }()
-					defer c.enterActive()()
+					leave := c.enterActive()
+					if leave == nil {
+						tcp.Close()
+						return
+					}
+					defer leave()
 					link.OpenTCP(b.ctx, s, id, tcp)
 				}()
 			default:

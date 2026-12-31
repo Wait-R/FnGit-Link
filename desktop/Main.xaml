@@ -185,7 +185,7 @@
        <CheckBox Grid.Row="1" Grid.Column="0" x:Name="UpdAutoInstall" Content="自动安装更新" Cursor="Hand" Margin="0,6,12,0" VerticalAlignment="Center" AutomationProperties.Name="自动安装更新"/>
        <CheckBox Grid.Row="1" Grid.Column="1" x:Name="UpdStableOnly" Content="仅接收稳定版本" Cursor="Hand" Margin="0,6,0,0" VerticalAlignment="Center" AutomationProperties.Name="仅接收稳定版本"/>
        <CheckBox Grid.Row="2" Grid.Column="0" x:Name="UpdDelayOnActive" Content="有活动连接时延迟更新" Cursor="Hand" Margin="0,6,12,0" VerticalAlignment="Center" AutomationProperties.Name="有活动连接时延迟更新"/>
-       <CheckBox Grid.Row="2" Grid.Column="1" x:Name="UpdRollbackOnFailure" Content="更新失败自动回退" Cursor="Hand" Margin="0,6,0,0" VerticalAlignment="Center" AutomationProperties.Name="更新失败自动回退"/>
+       <TextBlock Grid.Row="2" Grid.Column="1" Text="启动失败时自动恢复原版本" Foreground="#52647D" Margin="0,6,0,0" VerticalAlignment="Center"/>
       </Grid>
       <WrapPanel Margin="0,14,0,0">
        <Button x:Name="UpdateCheck" Style="{StaticResource action}" Content="检查更新" Margin="0,0,10,0"/>

@@ -14,7 +14,7 @@ using System.Windows.Controls;
 namespace FnGit {
  // 引擎 Status.Update 的 JSON 结构（字段名与 Go 导出一致）。
  public class UpdateSettings {
-  public bool AutoCheck, AutoDownload, AutoInstall, StableOnly, DelayOnActive, RollbackOnFailure;
+  public bool AutoCheck, AutoDownload, AutoInstall, StableOnly, DelayOnActive;
  }
  public class UpdateInstallResult {
   public string version;
@@ -23,7 +23,7 @@ namespace FnGit {
   public long time;
  }
  public class UpdateState {
-  public bool Enabled, HasUpdate, Ready, Checking, Downloading;
+  public bool Enabled, HasUpdate, Ready, Checking, Downloading, Handoff;
   public string CurrentVersion, Phase, LatestVersion, LatestMinFnOS, Notes, SHA256, GitHubURL, StagedPath, LastError, Requirement;
   public long Size, Downloaded;
   public long ActiveConnections;
@@ -54,11 +54,12 @@ namespace FnGit {
  }
  internal partial class Desktop {
   bool updatingUpdate, updateSaving, updateCheckInFlight, updateFlowActive, applying, waitingIdle, autoInstallBlocked;
-  string pendingUserVersion, updateError, autoInstallBlockedVersion;
+  long requestedGeneration;
+  string requestedHash, pendingUserVersion, updateError, autoInstallBlockedVersion;
   DateTime updateWiredAt = DateTime.MinValue, lastAutoCheckRequest = DateTime.MinValue;
 
   static UpdateSettings UpdateDefaults(){
-   return new UpdateSettings{AutoCheck=true,AutoDownload=true,AutoInstall=false,StableOnly=true,DelayOnActive=true,RollbackOnFailure=true};
+   return new UpdateSettings{AutoCheck=true,AutoDownload=true,AutoInstall=false,StableOnly=true,DelayOnActive=true};
   }
   static UpdateSettings SettingsOf(UpdateState u){
    return u!=null&&u.Settings!=null?u.Settings:UpdateDefaults();
@@ -146,8 +147,7 @@ namespace FnGit {
     AutoDownload=Find<CheckBox>("UpdAutoDownload").IsChecked==true,
     AutoInstall=Find<CheckBox>("UpdAutoInstall").IsChecked==true,
     StableOnly=Find<CheckBox>("UpdStableOnly").IsChecked==true,
-    DelayOnActive=Find<CheckBox>("UpdDelayOnActive").IsChecked==true,
-    RollbackOnFailure=Find<CheckBox>("UpdRollbackOnFailure").IsChecked==true
+    DelayOnActive=Find<CheckBox>("UpdDelayOnActive").IsChecked==true
    };
   }
 
@@ -156,7 +156,7 @@ namespace FnGit {
    updateWiredAt=DateTime.UtcNow;
    B("UpdateNow").Click+=(s,e)=>StartUpdateFlow();
    B("UpdateCheck").Click+=(s,e)=>CheckUpdatesNow();
-   foreach(string name in new[]{"UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive","UpdRollbackOnFailure"}){
+   foreach(string name in new[]{"UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive"}){
     Find<CheckBox>(name).Click+=(s,e)=>{
      if(updatingUpdate)return;
      if(updateSaving){RenderUpdateView(state.Update);return;}
@@ -190,7 +190,6 @@ namespace FnGit {
     SetUpdateCheck("UpdAutoInstall",settings.AutoInstall,enabled&&!updateSaving);
     SetUpdateCheck("UpdStableOnly",settings.StableOnly,enabled&&!updateSaving);
     SetUpdateCheck("UpdDelayOnActive",settings.DelayOnActive,enabled&&!updateSaving);
-    SetUpdateCheck("UpdRollbackOnFailure",settings.RollbackOnFailure,enabled&&!updateSaving);
     bool checking=u!=null&&(u.Checking||u.Phase=="checking"||updateCheckInFlight);
     var checkButton=B("UpdateCheck");
     bool checkEnabled=enabled&&!checking&&!updateSaving;
@@ -360,6 +359,8 @@ namespace FnGit {
     var u=state.Update;
     if(u==null||!u.Enabled||!u.HasUpdate||String.IsNullOrEmpty(u.LatestVersion))return;
     pendingUserVersion=u.LatestVersion;
+    requestedGeneration=state.Generation;
+    requestedHash=u.SHA256;
     waitingIdle=false;
     autoInstallBlocked=false;
     autoInstallBlockedVersion=null;
@@ -389,13 +390,16 @@ namespace FnGit {
     pendingUserVersion=null;
     return;
    }
-   if(pendingUserVersion!=null&&pendingUserVersion!=latest)pendingUserVersion=null;
+   if((pendingUserVersion!=null||waitingIdle)&&(requestedGeneration!=s.Generation||requestedHash!=u.SHA256||pendingUserVersion!=latest)){
+    waitingIdle=false;
+    pendingUserVersion=null;
+   }
    if(autoInstallBlocked&&autoInstallBlockedVersion!=null&&autoInstallBlockedVersion!=latest){
     autoInstallBlocked=false;
     autoInstallBlockedVersion=null;
    }
-   bool userRequested=pendingUserVersion!=null&&pendingUserVersion==latest&&latest.Length>0;
-   if(!u.Ready)return;
+   bool userRequested=!waitingIdle&&pendingUserVersion!=null&&pendingUserVersion==latest&&latest.Length>0;
+   if(!u.Ready||u.Checking||u.Downloading)return;
    long active=u.ActiveConnections;
    var settings=SettingsOf(u);
    updateFlowActive=true;
@@ -405,25 +409,25 @@ namespace FnGit {
       var choice=MessageBox.Show("当前有 "+active+" 个活动连接，立即更新会中断正在使用的连接。\n\n是：立即更新\n否：等待连接空闲后更新","安装客户端更新",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
       if(choice!=MessageBoxResult.Yes){
        waitingIdle=true;
-       pendingUserVersion=null;
        RenderUpdateView(state.Update);
        return;
       }
      }
      pendingUserVersion=null;
      waitingIdle=false;
-     await BeginInstall();
+     await BeginInstall(s,settings.DelayOnActive&&active>0,false);
      return;
     }
     if(waitingIdle){
      if(active==0){
       waitingIdle=false;
-      await BeginInstall();
+      pendingUserVersion=null;
+      await BeginInstall(s,false,false);
      }
      return;
     }
     if(settings.AutoInstall&&!autoInstallBlocked&&!AutoInstallBlockedByResult(u)&&(!settings.DelayOnActive||active==0)){
-     await BeginInstall();
+     await BeginInstall(s,false,true);
     }
    }catch(Exception ex){
     applying=false;
@@ -432,11 +436,13 @@ namespace FnGit {
     RenderUpdateView(state.Update);
    }finally{updateFlowActive=false;}
   }
-  // 真正开始替换：复验、查重实例、校验摘要、写计划、复制并启动替换进程。
-  async Task BeginInstall(){
+  async void ResumeConnections(){
+   try{await Api(new{action="update-resume"});}catch{}
+  }
+  async Task BeginInstall(Reply expected,bool force,bool automatic){
    if(applying||testing||quitting)return;
    applying=true;
-   bool handedOff=false;
+   bool handedOff=false,handoffRequested=false;
    string planPath=null,updaterExe=null;
    try{
     var prepared=await Api(new{action="update-prepare"});
@@ -444,6 +450,10 @@ namespace FnGit {
     var u=prepared.Update;
     if(u==null||!u.HasUpdate||!u.Ready||String.IsNullOrEmpty(u.StagedPath)||!File.Exists(u.StagedPath)){
      FailInstall("安装包尚未准备就绪，请稍后重试。");
+     return;
+    }
+    if(prepared.Generation!=expected.Generation||u.LatestVersion!=expected.Update.LatestVersion||u.SHA256!=expected.Update.SHA256){
+     FailInstall("当前连接或更新版本已变化，请重新确认。");
      return;
     }
     if(String.IsNullOrEmpty(u.SHA256)){FailInstall("更新信息缺少安装包摘要，已取消更新。");return;}
@@ -496,16 +506,30 @@ namespace FnGit {
     string currentCopy=currentExe;
     string updaterCopy=updaterExe;
     await Task.Run(()=>File.Copy(currentCopy,updaterCopy,true));
+    if(quitting)return;
+    handoffRequested=true;
+    var reservation=await Api(new{action="update-handoff",Install=new{Generation=expected.Generation,Version=u.LatestVersion,SHA256=u.SHA256,Force=force,Automatic=automatic}});
+    if(reservation.Update==null||!reservation.Update.Handoff){
+     handoffRequested=false;
+     if(!automatic){
+      pendingUserVersion=u.LatestVersion;
+      requestedGeneration=expected.Generation;
+      requestedHash=u.SHA256;
+      waitingIdle=true;
+     }
+     applying=false;
+     Render(reservation);
+     return;
+    }
+    if(quitting||reservation.Generation!=expected.Generation){FailInstall("当前连接已变化，已取消本次更新。");return;}
     var startInfo=new ProcessStartInfo(updaterExe,"-update-apply \""+planPath+"\""){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(currentExe)};
     Process updater;
     try{updater=Process.Start(startInfo);}
     catch(Exception ex){
-     UpdateApplier.TryDelete(planPath);UpdateApplier.TryDelete(updaterExe);
      FailInstall("无法启动更新程序："+ex.GetBaseException().Message);
      return;
     }
     if(updater==null){
-     UpdateApplier.TryDelete(planPath);UpdateApplier.TryDelete(updaterExe);
      FailInstall("无法启动更新程序，请稍后重试。");
      return;
     }
@@ -515,11 +539,15 @@ namespace FnGit {
     Application.Current.Shutdown();
    }catch(Exception ex){
     if(!handedOff){
-     UpdateApplier.TryDelete(planPath);UpdateApplier.TryDelete(updaterExe);
      FailInstall("准备更新失败："+ex.GetBaseException().Message);
     }
    }finally{
-    if(!handedOff)applying=false;
+    if(!handedOff){
+     if(handoffRequested)ResumeConnections();
+     UpdateApplier.TryDelete(planPath);
+     UpdateApplier.TryDelete(updaterExe);
+     applying=false;
+    }
    }
   }
   void FailInstall(string message){

@@ -562,7 +562,12 @@ func (c *Client) consumeForward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	defer c.enterActive()()
+	leave := c.enterActive()
+	if leave == nil {
+		http.Error(w, "网关正在更新", http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
 	link.Proxy(c.pace.Forward(w, r), r, s.Transport, "link", r.URL.Path, "")
 }
 func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
@@ -582,7 +587,12 @@ func (c *Client) provideForward(w http.ResponseWriter, r *http.Request) {
 	run.requests.Add(1)
 	run.active.Add(1)
 	defer run.active.Add(-1)
-	defer c.enterActive()()
+	leave := c.enterActive()
+	if leave == nil {
+		http.Error(w, "网关正在更新", http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
 	if tcp {
 		link.AcceptTCP(w, r.WithContext(ctx), nil, "", run.target)
 		return

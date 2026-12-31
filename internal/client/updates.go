@@ -21,16 +21,15 @@ import (
 
 // UpdateSettings 是 Windows 客户端自更新的用户偏好。字段名即 JSON 名，桌面端按同名属性读写。
 type UpdateSettings struct {
-	AutoCheck         bool
-	AutoDownload      bool
-	AutoInstall       bool
-	StableOnly        bool
-	DelayOnActive     bool
-	RollbackOnFailure bool
+	AutoCheck     bool
+	AutoDownload  bool
+	AutoInstall   bool
+	StableOnly    bool
+	DelayOnActive bool
 }
 
 func defaultUpdateSettings() UpdateSettings {
-	return UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
+	return UpdateSettings{AutoCheck: true, AutoDownload: true, AutoInstall: false, StableOnly: true, DelayOnActive: true}
 }
 
 // UpdateInstallResult 由桌面替换程序写入 {updateDir}/result.json，JSON 键固定为小写。
@@ -44,6 +43,7 @@ type UpdateInstallResult struct {
 
 // UpdateStatus 是 /api 返回给桌面端的更新快照。字段名即 JSON 名。
 type UpdateStatus struct {
+	Handoff           bool `json:",omitempty"`
 	Enabled           bool
 	CurrentVersion    string
 	HasUpdate         bool
@@ -977,8 +977,41 @@ func (c *Client) updateSnapshot() *UpdateStatus {
 	return nil
 }
 
-func (c *Client) writeUpdateStatus(w http.ResponseWriter) {
+type installRequest struct {
+	Generation       uint64
+	Version, SHA256  string
+	Force, Automatic bool
+}
+
+// 在同一临界区内检查活动数并暂停接入，避免复验文件期间新建的连接被中断。
+// 启动替换器失败时由桌面主动解除，异常退出或请求丢失也不会长期阻塞接入。
+func (c *Client) reserveInstall(m *updateManager, req *installRequest) (bool, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if req == nil || req.Generation != c.generation || m.closed || !m.selectedReadyLocked() ||
+		req.Version != m.latest.Version || req.SHA256 != m.latest.SHA256 || m.checking || m.downloading ||
+		(req.Automatic && (!m.settings.AutoInstall || req.Force)) {
+		return false, errors.New("当前连接或更新信息已变化，请重新检查更新")
+	}
+	c.activityMu.Lock()
+	defer c.activityMu.Unlock()
+	if time.Now().Before(c.handoffUntil) {
+		return false, errors.New("更新交接正在进行")
+	}
+	if m.settings.DelayOnActive && !req.Force && c.active.Load() > 0 {
+		return false, nil
+	}
+	c.handoffUntil = time.Now().Add(30 * time.Second)
+	return true, nil
+}
+
+func (c *Client) writeUpdateStatus(w http.ResponseWriter, reserved bool) {
 	st := c.status()
+	if st.Update != nil {
+		st.Update.Handoff = reserved
+	}
 	if c.actions.TryLock() {
 		c.forwardStatus(&st)
 		c.actions.Unlock()
@@ -990,13 +1023,24 @@ func (c *Client) writeUpdateStatus(w http.ResponseWriter) {
 	}{st, ""})
 }
 
-func (c *Client) updateAPI(w http.ResponseWriter, r *http.Request, action string, settings *UpdateSettings) {
+func (c *Client) updateAPI(w http.ResponseWriter, r *http.Request, action string, settings *UpdateSettings, install *installRequest) {
 	m := c.update.Load()
 	if m == nil {
 		http.Error(w, "更新功能未启用", http.StatusServiceUnavailable)
 		return
 	}
+	var reserved bool
 	switch action {
+	case "update-handoff":
+		var err error
+		if reserved, err = c.reserveInstall(m, install); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+	case "update-resume":
+		c.activityMu.Lock()
+		c.handoffUntil = time.Time{}
+		c.activityMu.Unlock()
 	case "update-status":
 		m.refreshSnapshot()
 	case "update-check":
@@ -1018,5 +1062,5 @@ func (c *Client) updateAPI(w http.ResponseWriter, r *http.Request, action string
 		http.Error(w, "不支持的网关操作", http.StatusBadRequest)
 		return
 	}
-	c.writeUpdateStatus(w)
+	c.writeUpdateStatus(w, reserved)
 }
