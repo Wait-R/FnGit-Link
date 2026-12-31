@@ -24,7 +24,7 @@ namespace FnGit {
  }
  public class UpdateState {
   public bool Enabled, HasUpdate, Ready, Checking, Downloading;
-  public string CurrentVersion, Phase, LatestVersion, LatestMinFnOS, Notes, SHA256, GitHubURL, StagedPath, LastError;
+  public string CurrentVersion, Phase, LatestVersion, LatestMinFnOS, Notes, SHA256, GitHubURL, StagedPath, LastError, Requirement;
   public long Size, Downloaded;
   public long ActiveConnections;
   // 引擎可能用 Unix 秒或 RFC3339 字符串表示时间，兼容两种形式。
@@ -265,9 +265,10 @@ namespace FnGit {
     else if(u.Phase=="failed")builder.Append("  ·  更新准备失败");
     string notes=LimitUpdateNotes(u.Notes);
     if(notes.Length>0)builder.Append("\n更新说明：\n").Append(notes);
-   }else if(u.Phase=="upToDate"){
+   }else if(u.Phase=="upToDate"&&String.IsNullOrEmpty(u.Requirement)){
     builder.Append("\n当前已是最新版本。");
    }
+   if(!String.IsNullOrEmpty(u.Requirement))builder.Append("\n").Append(u.Requirement);
    if(waitingIdle&&u.HasUpdate)builder.Append("\n等待活动连接结束：当前有 ").Append(u.ActiveConnections).Append(" 个活动连接，空闲后将立即更新。");
    else if(AutoInstallWaiting(u))builder.Append("\n将在连接空闲后自动更新（当前有 ").Append(u.ActiveConnections).Append(" 个活动连接）。");
    else if(applying)builder.Append("\n正在准备更新，程序即将重启…");

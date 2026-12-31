@@ -76,22 +76,28 @@ func (s *Socket) Serve(h http.Handler) {
 	_ = s.Close()
 }
 func (s *Socket) Call(ctx context.Context, path, key string) error {
+	_, err := s.CallHeaders(ctx, path, key)
+	return err
+}
+
+// CallHeaders 保留握手响应头，让客户端识别本次配对的服务端版本。
+func (s *Socket) CallHeaders(ctx context.Context, path, key string) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://link"+path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set(ShareHeader, key)
 	resp, err := s.Transport.RoundTrip(req)
 	if err != nil {
-		return errors.New("飞牛连接已中断，请重新连接")
+		return nil, errors.New("飞牛连接已中断，请重新连接")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		return errors.New("服务未上线或配对密钥不正确，请检查两端账号和连接状态")
+		return nil, errors.New("服务未上线或配对密钥不正确，请检查两端账号和连接状态")
 	}
-	return nil
+	return resp.Header, nil
 }
 
 var LocalTransport = &http.Transport{

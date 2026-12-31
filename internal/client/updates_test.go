@@ -423,8 +423,8 @@ func TestUpdateDiscoverSelection(t *testing.T) {
 	payload := updatePE()
 	f.addRelease("0.3.1-2", "0.3.0", "预发布2", payload, func(r *release.Release, m *release.Manifest) { r.Prerelease = true })
 	f.addRelease("0.3.1-10", "0.3.0", "预发布10", payload, func(r *release.Release, m *release.Manifest) { r.Prerelease = true })
-	f.addRelease("0.3.2", "0.3.0", "稳定版本", payload, nil)
-	high := f.addRelease("0.4.0", "0.4.0", "需要更高飞牛版本", payload, nil)
+	high := f.addRelease("0.3.2", "0.3.0", "稳定版本", payload, nil)
+	f.addRelease("0.4.0", "0.4.0", "需要更高飞牛版本", payload, nil)
 	f.addRelease("0.9.0", "0.3.0", "草稿", payload, func(r *release.Release, m *release.Manifest) { r.Draft = true })
 	f.addRelease("0.8.0", "0.3.0", "预发布", payload, func(r *release.Release, m *release.Manifest) { r.Prerelease = true })
 	f.addRelease("0.6.0", "0.3.0", "其他项目标签", payload, func(r *release.Release, m *release.Manifest) { r.TagName = "gateway-fnos-v0.6.0" })
@@ -433,7 +433,7 @@ func TestUpdateDiscoverSelection(t *testing.T) {
 	settings := UpdateSettings{AutoCheck: true, AutoDownload: false, AutoInstall: false, StableOnly: true, DelayOnActive: true, RollbackOnFailure: true}
 	setUpdateSettingsAction(t, base, settings)
 	st := checkSettled(t, c, base)
-	if !st.HasUpdate || st.LatestVersion != "0.4.0" || st.LatestMinFnOS != "0.4.0" || st.Notes != high.Notes || st.Size != high.Size || st.SHA256 != high.SHA256 || st.GitHubURL != f.src.AssetURL("0.4.0", release.FileName("0.4.0")) {
+	if !st.HasUpdate || st.LatestVersion != "0.3.2" || st.LatestMinFnOS != "0.3.0" || st.Requirement == "" || st.Notes != high.Notes || st.Size != high.Size || st.SHA256 != high.SHA256 || st.GitHubURL != f.src.AssetURL("0.3.2", release.FileName("0.3.2")) {
 		t.Fatalf("未选中最高稳定候选: %+v", st)
 	}
 	if st.Ready || st.Phase != "available" || st.LastError != "" || st.LastCheck != f.now().Unix() || st.LastAttempt != f.now().Unix() {
@@ -449,7 +449,7 @@ func TestUpdateDiscoverSelection(t *testing.T) {
 	settings.StableOnly = true
 	setUpdateSettingsAction(t, base, settings)
 	st = checkSettled(t, c, base)
-	if !st.HasUpdate || st.LatestVersion != "0.4.0" {
+	if !st.HasUpdate || st.LatestVersion != "0.3.2" {
 		t.Fatalf("恢复 StableOnly 后候选不符: %+v", st)
 	}
 	// 不降级、同版本不更新。
@@ -664,7 +664,7 @@ func TestUpdateDownloadRetryAfterFailure(t *testing.T) {
 	}
 }
 
-func TestUpdateFailedNewerDownloadPreservesReady(t *testing.T) {
+func TestUpdateFailedNewerDownloadPreservesFile(t *testing.T) {
 	f := newUpdateFixture(t)
 	payload1, payload2 := updatePE(), updatePE()
 	payload2 = append(payload2, make([]byte, 64)...)
@@ -684,8 +684,8 @@ func TestUpdateFailedNewerDownloadPreservesReady(t *testing.T) {
 	st = waitUpdate(t, c, "新版下载失败", func(u *UpdateStatus) bool {
 		return !u.Checking && !u.Downloading && u.Phase == "failed" && u.LatestVersion == "0.3.3" && u.LastError != ""
 	})
-	if !st.HasUpdate || !st.Ready || st.StagedPath != oldPath || st.Downloaded != int64(len(payload1)) || st.Size != int64(len(payload2)) {
-		t.Fatalf("失败后旧 Ready 未保留: %+v", st)
+	if !st.HasUpdate || st.Ready || st.StagedPath != "" || st.Downloaded != 0 || st.Size != int64(len(payload2)) {
+		t.Fatalf("失败后旧包不能冒充新候选: %+v", st)
 	}
 	if data, err := os.ReadFile(oldPath); err != nil || !bytes.Equal(data, payload1) {
 		t.Fatalf("旧安装包被破坏: %v", err)
@@ -707,7 +707,7 @@ func TestUpdateFailedNewerDownloadPreservesReady(t *testing.T) {
 	}
 }
 
-func TestUpdateCancelDownloadPreservesReady(t *testing.T) {
+func TestUpdateCancelDownloadPreservesFile(t *testing.T) {
 	f := newUpdateFixture(t)
 	payload1, payload2 := updatePE(), updatePE()
 	payload2 = append(payload2, bytes.Repeat([]byte{7}, 256)...)
@@ -726,7 +726,7 @@ func TestUpdateCancelDownloadPreservesReady(t *testing.T) {
 	})
 	c.Close()
 	st = c.status().Update
-	if st == nil || st.Downloading || !st.Ready || st.StagedPath != oldPath || st.Downloaded != int64(len(payload1)) || !st.HasUpdate || st.LatestVersion != "0.3.3" || st.LastError == "" || st.Phase != "failed" {
+	if st == nil || st.Downloading || st.Ready || st.StagedPath != "" || st.Downloaded != 0 || !st.HasUpdate || st.LatestVersion != "0.3.3" || st.LastError == "" || st.Phase != "failed" {
 		t.Fatalf("取消后状态不符: %+v", st)
 	}
 	if data, err := os.ReadFile(oldPath); err != nil || !bytes.Equal(data, payload1) {
@@ -1102,4 +1102,110 @@ func TestUpdateActiveConnections(t *testing.T) {
 		waitActive(t, provider, false)
 		waitActive(t, guest, false)
 	})
+}
+
+func TestUpdateStableSwitchAndRestart(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.4.0", "0.3.0", "预发布", nil, func(r *release.Release, m *release.Manifest) { r.Prerelease = true })
+	c, base, dir := updateTestClient(t, f, "0.3.1", "")
+	settings := defaultUpdateSettings()
+	settings.StableOnly = false
+	setUpdateSettingsAction(t, base, settings)
+	checkSettled(t, c, base)
+	waitUpdate(t, c, "预发布包就绪", func(s *UpdateStatus) bool { return !s.Downloading && s.Ready })
+	settings.StableOnly = true
+	settings.AutoInstall = true
+	setUpdateSettingsAction(t, base, settings)
+	s := operate(t, base, `{"action":"update-prepare"}`, 200).Update
+	if s.HasUpdate || s.Ready || s.StagedPath != "" {
+		t.Error("切回稳定版后预发布仍可安装")
+	}
+	if checkSettled(t, c, base).HasUpdate {
+		t.Fatal("仍推荐预发布")
+	}
+	c2, _, _ := updateTestClient(t, f, "0.3.1", dir)
+	if s = c2.status().Update; s.HasUpdate || s.Ready {
+		t.Error("重启后恢复了预发布包")
+	}
+}
+
+func TestUpdateReadyMatchesSelection(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.3.2", "0.3.0", "旧候选", nil)
+	c, base, _ := updateTestClient(t, f, "0.3.1", "")
+	checkSettled(t, c, base)
+	waitUpdate(t, c, "下载完成", func(s *UpdateStatus) bool { return !s.Downloading && s.Ready })
+	settings := defaultUpdateSettings()
+	settings.AutoDownload = false
+	setUpdateSettingsAction(t, base, settings)
+	f.addRelease("0.3.3", "0.3.0", "新候选", nil)
+	if s := checkSettled(t, c, base); s.LatestVersion != "0.3.3" || s.Ready || s.StagedPath != "" || s.Downloaded != 0 {
+		t.Fatal("旧包被当作新包就绪")
+	}
+	operate(t, base, `{"action":"update-download"}`, 200)
+	waitUpdate(t, c, "下载新候选", func(s *UpdateStatus) bool {
+		return s.Ready && strings.HasSuffix(s.StagedPath, release.FileName("0.3.3"))
+	})
+}
+
+func TestUpdateSessionCompatibility(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.4.0", "0.4.0", "需要升级", nil)
+	f.addRelease("0.3.2", "0.3.0", "兼容", nil)
+	c, base, _ := updateTestClient(t, f, "0.3.1", "")
+	c.setUpdateServer(http.Header{"X-Fngit-Version": {"0.4.0"}})
+	checkSettled(t, c, base)
+	waitUpdate(t, c, "新版就绪", func(s *UpdateStatus) bool { return s.Ready && s.LatestVersion == "0.4.0" })
+	settings := defaultUpdateSettings()
+	settings.AutoDownload = false
+	setUpdateSettingsAction(t, base, settings)
+	for _, h := range []http.Header{{"X-Fngit-Version": {"0.3.0"}}, nil, {"X-Fngit-Version": {"0.4.0", "0.4.0"}}} {
+		c.setUpdateServer(h)
+		s := operate(t, base, `{"action":"update-prepare"}`, 200).Update
+		if s.LatestVersion != "0.3.2" || s.Requirement == "" || s.Ready || s.StagedPath != "" {
+			t.Fatalf("切换飞牛后仍可使用不兼容包 %+v", s)
+		}
+	}
+}
+
+func TestUpdatePartialManifestRetry(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.3.2", "0.3.0", "旧版本", nil)
+	f.addRelease("0.3.3", "0.3.0", "新版本", nil)
+	key := release.Tag("0.3.3")
+	sig := f.assets[key]["update.json.sig"]
+	f.setServedAsset("0.3.3", "update.json.sig", nil)
+	c, base, _ := updateTestClient(t, f, "0.3.1", "")
+	settings := defaultUpdateSettings()
+	settings.AutoDownload = false
+	setUpdateSettingsAction(t, base, settings)
+	if s := checkSettled(t, c, base); s.LatestVersion != "0.3.2" {
+		t.Fatal("坏清单未跳过")
+	}
+	f.setServedAsset("0.3.3", "update.json.sig", sig)
+	if s := checkSettled(t, c, base); s.LatestVersion != "0.3.3" {
+		t.Fatal("相同列表中的清单没有重试")
+	}
+}
+
+func TestUpdateStagedCleanup(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, updateStagedRoot, "0.3.1")
+	must(t, os.MkdirAll(root, 0700))
+	name := release.FileName("0.3.1")
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	for _, file := range []string{name, name + ".part-1", "other.txt", "update.json.sig"} {
+		path := filepath.Join(root, file)
+		must(t, os.WriteFile(path, []byte("sample"), 0600))
+		if file != "update.json.sig" {
+			must(t, os.Chtimes(path, old, old))
+		}
+	}
+	updateTestClient(t, newUpdateFixture(t), "0.3.2", dir)
+	for _, file := range []string{name, name + ".part-1", "other.txt", "update.json.sig"} {
+		_, e := os.Stat(filepath.Join(root, file))
+		if os.IsNotExist(e) != strings.HasPrefix(file, name) {
+			t.Fatalf("错误清理 %s", file)
+		}
+	}
 }

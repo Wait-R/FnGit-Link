@@ -389,7 +389,8 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.Close()
-	if err := s.Call(context.Background(), "/ready", ""); err != nil {
+	headers, err := s.CallHeaders(context.Background(), "/ready", "")
+	if err != nil {
 		c.mu.Lock()
 		if c.ticket == ticket && c.peer == nil {
 			c.lastFailure = "飞牛通道握手失败，请检查登录和网络"
@@ -406,6 +407,7 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 	}
 	c.peer = s
 	c.generation++
+	c.setUpdateServer(headers)
 	c.traffic = traffic
 	if c.paired {
 		c.reconnects++
@@ -420,6 +422,7 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		if c.peer == s {
 			c.peer = nil
+			c.setUpdateServer(nil)
 			c.lastFailure = "配对通道已断开，请检查网络、登录或连接窗口"
 			c.traffic = nil
 			c.detachQueue()
@@ -448,6 +451,7 @@ func (c *Client) disconnect() {
 	c.mu.Lock()
 	s := c.peer
 	c.peer = nil
+	c.setUpdateServer(nil)
 	c.detachQueue()
 	c.ticket = ""
 	c.paired = false

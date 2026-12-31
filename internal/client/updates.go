@@ -53,6 +53,7 @@ type UpdateStatus struct {
 	Phase             string
 	LatestVersion     string
 	LatestMinFnOS     string
+	Requirement       string
 	Notes             string
 	Size              int64
 	SHA256            string
@@ -70,13 +71,13 @@ type UpdateStatus struct {
 const (
 	updateCheckTimeout       = 20 * time.Second
 	updateMaxSettings        = 64 << 10
-	updateMaxState           = 4 << 20
+	updateMaxState           = 8 << 20
 	updateMaxResult          = 64 << 10
 	updateStateFile          = "state.json"
 	updateSettingsFile       = "settings.json"
 	updateResultFile         = "result.json"
 	updateStagedRoot         = "staged"
-	updateMaxCandidates      = 64
+	updateMaxCandidates      = release.MaxReleases
 	updateErrRateLimit       = "GitHub 请求受限，请稍后重试"
 	updateErrCheckTimeout    = "检查更新超时，请稍后重试"
 	updateErrCheckCancel     = "检查更新已取消"
@@ -99,6 +100,7 @@ type updateState struct {
 	LastAttempt       int64
 	ETag              string
 	IncludePrerelease bool
+	ChannelsRecorded  bool
 	LastError         string              `json:",omitempty"`
 	Candidates        []release.Candidate `json:",omitempty"`
 }
@@ -121,6 +123,8 @@ type updateManager struct {
 
 	etag           string
 	etagPrerelease bool
+	server         string
+	requirement    string
 	candidates     []release.Candidate
 	lastCheck      int64
 	lastAttempt    int64
@@ -176,15 +180,20 @@ func newUpdateManager(c *Client, dir string, src *release.Source, verifier relea
 	st := loadUpdateState(dir)
 	m.etag, m.etagPrerelease = st.ETag, st.IncludePrerelease
 	m.lastCheck, m.lastAttempt, m.lastError = st.LastCheck, st.LastAttempt, st.LastError
+	// 旧状态没有逐项渠道标识，允许过预发布的列表须重新发现。
+	if !st.ChannelsRecorded && st.IncludePrerelease {
+		st.Candidates = nil
+		m.etag = ""
+	}
 	m.candidates = normalizeStoredCandidates(st.Candidates, src)
 	if len(m.candidates) != len(st.Candidates) {
 		m.etag = ""
 	}
 	if m.enabled {
+		m.applySelectionLocked()
 		m.loadStagedLocked()
-		m.deriveSelectionLocked()
 	}
-	m.phase = defaultPhase(m.enabled, m.hasUpdate, m.ready, m.stagedVersion, m.latest.Version, m.lastCheck, m.lastError)
+	m.phase = defaultPhase(m.enabled, m.hasUpdate, m.selectedReadyLocked(), m.stagedVersion, m.latest.Version, m.lastCheck, m.lastError)
 	return m
 }
 
@@ -340,81 +349,118 @@ func (m *updateManager) loadStagedLocked() {
 	if err != nil {
 		return
 	}
-	var bestVersion string
-	var bestManifest release.Manifest
-	var bestPath string
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		version := entry.Name()
+		if !entry.IsDir() || !release.ValidVersion(version) {
 			continue
 		}
-		version := entry.Name()
-		if !release.ValidVersion(version) {
+		dir := filepath.Join(root, version)
+		// 只清理专用目录中超过七天的旧包和残片，不递归删除其他实例或用户文件。
+		name := release.FileName(version)
+		selected := m.hasUpdate && version == m.latest.Version
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			n := f.Name()
+			if !f.Type().IsRegular() {
+				continue
+			}
+			part := n == name+".part" || strings.HasPrefix(n, name+".part-")
+			if !part && (selected || n != name && n != "update.json" && n != "update.json.sig") {
+				continue
+			}
+			if info, e := f.Info(); e == nil && info.ModTime().Before(time.Now().Add(-7*24*time.Hour)) {
+				_ = os.Remove(filepath.Join(dir, n))
+			}
+		}
+		if !selected {
+			_ = os.Remove(dir)
 			continue
 		}
 		manifest, path, err := m.verifyStagedDir(version)
 		if err != nil {
-			_ = os.RemoveAll(filepath.Join(root, version))
+			_ = os.Remove(filepath.Join(dir, name))
 			continue
 		}
-		if release.Compare(version, m.current) <= 0 {
-			continue
+		if manifest == m.latest.Manifest {
+			m.ready = true
+			m.stagedVersion = version
+			m.stagedManifest = manifest
+			m.stagedPath = path
+			m.downloaded = manifest.Size
 		}
-		if bestVersion == "" || release.Compare(version, bestVersion) > 0 {
-			bestVersion, bestManifest, bestPath = version, manifest, path
-		}
-	}
-	if bestVersion != "" {
-		m.ready = true
-		m.stagedVersion = bestVersion
-		m.stagedManifest = bestManifest
-		m.stagedPath = bestPath
-		m.downloaded = bestManifest.Size
 	}
 }
 
-func (m *updateManager) deriveSelectionLocked() {
+// 版本只属于当前配对。离线时仅推荐与 0.3.0 基线兼容的版本。
+func (c *Client) setUpdateServer(h http.Header) {
+	m := c.update.Load()
+	if m == nil {
+		return
+	}
+	version := ""
+	if len(h.Values("X-FnGit-Version")) == 1 && release.ValidVersion(h.Get("X-FnGit-Version")) {
+		version = h.Get("X-FnGit-Version")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.server == version {
+		return
+	}
+	m.server = version
+	m.applySelectionLocked()
+	if !m.checking && !m.downloading {
+		m.phase = m.settledPhaseLocked()
+	}
+	if version != "" && m.settings.AutoCheck && m.shouldAutoDownloadLocked() {
+		m.beginDownloadLocked()
+	}
+}
+
+// 已验签的暂存文件本身不能证明发布渠道，不允许凭暂存目录重建候选。
+func (m *updateManager) applySelectionLocked() {
 	m.hasUpdate = false
+	m.requirement = ""
 	m.latest = release.Candidate{}
 	if !m.enabled {
 		return
 	}
-	if len(m.candidates) > 0 {
-		best := m.candidates[0]
-		if release.Compare(best.Version, m.current) > 0 {
-			m.hasUpdate = true
-			m.latest = best
-		}
-		return
+	server := m.server
+	if server == "" {
+		server = "0.3.0"
 	}
-	if m.ready && release.Compare(m.stagedVersion, m.current) > 0 {
+	for _, cand := range m.candidates {
+		if (m.settings.StableOnly && cand.Prerelease) || release.Compare(cand.Version, m.current) <= 0 {
+			continue
+		}
+		if release.Compare(cand.MinFnOS, server) > 0 {
+			if m.requirement == "" {
+				m.requirement = "客户端 " + cand.Version + " 需要飞牛端 " + cand.MinFnOS + " 或更高版本"
+				if m.server == "" {
+					m.requirement += "，请连接飞牛确认版本"
+				}
+			}
+			continue
+		}
+		m.latest = cand
 		m.hasUpdate = true
-		m.latest = release.Candidate{Manifest: m.stagedManifest, Tag: release.Tag(m.stagedVersion), GitHubURL: m.src.AssetURL(m.stagedVersion, release.FileName(m.stagedVersion))}
+		return
 	}
 }
 
-func (m *updateManager) applySelectionLocked() {
-	m.hasUpdate = false
-	m.latest = release.Candidate{}
-	if !m.enabled || len(m.candidates) == 0 {
-		return
-	}
-	best := m.candidates[0]
-	if release.Compare(best.Version, m.current) > 0 {
-		m.hasUpdate = true
-		m.latest = best
-	}
+func (m *updateManager) selectedReadyLocked() bool {
+	return m.ready && m.hasUpdate && m.stagedVersion == m.latest.Version && m.stagedManifest == m.latest.Manifest
 }
 
 func (m *updateManager) settledPhaseLocked() string {
-	return defaultPhase(m.enabled, m.hasUpdate, m.ready, m.stagedVersion, m.latest.Version, m.lastCheck, "")
+	return defaultPhase(m.enabled, m.hasUpdate, m.selectedReadyLocked(), m.stagedVersion, m.latest.Version, m.lastCheck, "")
 }
 
 func (m *updateManager) shouldAutoDownloadLocked() bool {
-	return m.enabled && !m.closed && m.settings.AutoDownload && m.hasUpdate && !m.downloading && !(m.ready && m.stagedVersion == m.latest.Version)
+	return m.enabled && !m.closed && m.settings.AutoDownload && m.hasUpdate && !m.downloading && !m.selectedReadyLocked()
 }
 
 func (m *updateManager) stateLocked() updateState {
-	st := updateState{LastCheck: m.lastCheck, LastAttempt: m.lastAttempt, ETag: m.etag, IncludePrerelease: m.etagPrerelease, LastError: m.lastError}
+	st := updateState{ChannelsRecorded: true, LastCheck: m.lastCheck, LastAttempt: m.lastAttempt, ETag: m.etag, IncludePrerelease: m.etagPrerelease, LastError: m.lastError}
 	if len(m.candidates) > 0 {
 		st.Candidates = append([]release.Candidate(nil), m.candidates...)
 	}
@@ -429,7 +475,7 @@ func (m *updateManager) snapshot() *UpdateStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := &UpdateStatus{
-		Enabled: m.enabled, CurrentVersion: m.current, HasUpdate: m.hasUpdate, Ready: m.ready,
+		Enabled: m.enabled, CurrentVersion: m.current, HasUpdate: m.hasUpdate, Ready: m.selectedReadyLocked(), Requirement: m.requirement,
 		Checking: m.checking, Downloading: m.downloading, Phase: m.phase,
 		Downloaded: m.downloaded, LastCheck: m.lastCheck, LastAttempt: m.lastAttempt, LastError: m.lastError, Settings: m.settings,
 	}
@@ -441,8 +487,11 @@ func (m *updateManager) snapshot() *UpdateStatus {
 		st.SHA256 = m.latest.SHA256
 		st.GitHubURL = m.latest.GitHubURL
 	}
-	if m.ready {
+	if st.Ready {
 		st.StagedPath = m.stagedPath
+		st.Downloaded = m.stagedManifest.Size
+	} else if !m.downloading {
+		st.Downloaded = 0
 	}
 	if m.c != nil {
 		st.ActiveConnections = m.c.active.Load()
@@ -578,7 +627,7 @@ func (m *updateManager) runCheck(ctx context.Context) {
 	} else {
 		cands := normalizeStoredCandidates(res.Candidates, src)
 		m.candidates = cands
-		if len(cands) != len(res.Candidates) || res.ETag == "" {
+		if res.Warnings > 0 || len(cands) != len(res.Candidates) || res.ETag == "" {
 			m.etag = ""
 		} else {
 			m.etag = res.ETag
@@ -601,7 +650,7 @@ func (m *updateManager) triggerDownload() {
 	if !m.enabled || m.closed || !m.hasUpdate || m.downloading {
 		return
 	}
-	if m.ready && m.stagedVersion == m.latest.Version {
+	if m.selectedReadyLocked() {
 		return
 	}
 	m.beginDownloadLocked()
@@ -694,12 +743,11 @@ func (m *updateManager) download(ctx context.Context, target release.Candidate) 
 		return updateErrStorage
 	}
 	finalPath := filepath.Join(dir, release.FileName(version))
-	partPath := finalPath + ".part"
-	_ = os.Remove(partPath)
-	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	f, err := os.CreateTemp(dir, release.FileName(version)+".part-*")
 	if err != nil {
 		return updateErrStorage
 	}
+	partPath := f.Name()
 	fail := func(msg string) string {
 		_ = f.Close()
 		_ = os.Remove(partPath)
@@ -814,7 +862,7 @@ func (m *updateManager) prepare() {
 		m.mu.Unlock()
 		return
 	}
-	if m.hasUpdate && m.stagedVersion != m.latest.Version {
+	if !m.selectedReadyLocked() {
 		m.ready = false
 		m.stagedVersion = ""
 		m.stagedManifest = release.Manifest{}
@@ -836,7 +884,7 @@ func (m *updateManager) prepare() {
 	if m.stagedVersion != version {
 		return
 	}
-	if err != nil {
+	if err != nil || !m.hasUpdate || manifest != m.latest.Manifest {
 		m.ready = false
 		m.stagedVersion = ""
 		m.stagedManifest = release.Manifest{}
@@ -868,7 +916,15 @@ func (m *updateManager) setSettings(s UpdateSettings) error {
 	}
 	old := m.settings
 	m.settings = s
-	if !old.AutoDownload && s.AutoDownload && m.shouldAutoDownloadLocked() {
+	if old.StableOnly != s.StableOnly {
+		m.etag = ""
+		m.applySelectionLocked()
+		if !m.checking && !m.downloading {
+			m.phase = m.settledPhaseLocked()
+		}
+		m.saveStateLocked()
+	}
+	if (!old.AutoDownload || old.StableOnly != s.StableOnly) && m.shouldAutoDownloadLocked() {
 		m.beginDownloadLocked()
 	}
 	return nil
