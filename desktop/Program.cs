@@ -93,7 +93,8 @@ namespace FnGit {
   public bool Auto;
   public string Origin,Redirect,Mode,Key,uid,backend;
   public bool Online,Ready,Rules,IdentityChanged;
-  public int Suggested;
+  public int Suggested,ExtensionCount;
+  public bool ExtensionError;
   public string Warning;
   public Forward[] Forwards,Inactive;
   public GatewayDevice[] Devices;

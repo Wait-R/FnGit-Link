@@ -64,7 +64,16 @@ namespace FnGit {
     if(!state.Ready)return;
     long gen=state.Generation;
     string list=String.Join("\n",Array.ConvertAll(state.Devices??new GatewayDevice[0],v=>v.Name+"  ·  "+v.Services+" 个端口"));
-    InputWindow("账号与设备","飞牛账号  "+state.Username+"     收件号  #"+state.AccountID+"\n可以让对方用账号名或收件号分享。\n\n"+list,"本机名称",state.DeviceName,"保存",async (win,v)=>Render(await Api(new{action="device-name",Generation=gen,Name=v})));
+    Button clear=null;
+    if(state.ExtensionCount>0||state.ExtensionError){
+     clear=PortAction("清除本机扩展授权"+(state.ExtensionError?"":"  ·  "+state.ExtensionCount+" 条"),async()=>{
+      if(MessageBox.Show(Window.GetWindow(clear),"清除当前账号在本机的所有浏览器扩展授权？进行中的扩展请求将中断。其他电脑不受影响。","清除扩展授权",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+      try{Render(await Api(new{action="extensions-clear",Generation=gen}));clear.IsEnabled=false;clear.Content="扩展授权已清除";}
+      catch(Exception ex){MessageBox.Show(Window.GetWindow(clear),ex.GetBaseException().Message);}
+     });
+     clear.Margin=new Thickness(0,16,0,0);clear.HorizontalAlignment=HorizontalAlignment.Left;
+    }
+    InputWindow("账号与设备","飞牛账号  "+state.Username+"     收件号  #"+state.AccountID+"\n可以让对方用账号名或收件号分享。\n\n"+list,"本机名称",state.DeviceName,"保存",async (win,v)=>Render(await Api(new{action="device-name",Generation=gen,Name=v})),clear);
    };
    PortPreview();
   }
@@ -92,6 +101,31 @@ namespace FnGit {
    win.Loaded+=(s,e)=>{input.Focus();input.SelectAll();};win.ShowDialog();
   }
 
+  static string ExtensionId(string value){
+   var id=Regex.Match(value.Trim(),@"\A(?:chrome-extension://)?([a-p]{32})/?\z",RegexOptions.CultureInvariant);
+   if(!id.Success)throw new Exception("请粘贴扩展详情中的 32 位 ID，或完整的 chrome-extension:// 来源。");
+   return id.Groups[1].Value;
+  }
+  void ExtensionSettings(Forward item,long gen){
+   if(!ValidWebsite(item)||item.TCP)return;
+   string address=item.WebURL+"v1";
+   bool granted=!String.IsNullOrEmpty(item.ExtensionID);
+   var box=new StackPanel();
+   box.Children.Add(new TextBlock{Text="OpenAI 兼容地址（Base URL）",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,18,0,7)});
+   box.Children.Add(new TextBox{Text=address,IsReadOnly=true,Style=(Style)main.FindResource(typeof(TextBox)),ToolTip=address});
+   var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
+   var copy=PortAction("复制 /v1 地址",()=>Copy(address),true);
+   actions.Children.Add(copy);
+   actions.Children.Add(PortAction("复制完整对话地址",()=>Copy(address+"/chat/completions")));
+   box.Children.Add(actions);
+   box.Children.Add(new TextBlock{Text="在 edge://extensions 中查看扩展 ID。请只授权可信扩展，它可读取模型列表、发起对话并消耗服务资源。",TextWrapping=TextWrapping.Wrap,Foreground=Color("#4A6079"),LineHeight=21,Margin=new Thickness(0,12,0,0)});
+   InputWindow("浏览器扩展 · 本机授权","「"+item.Name+"」仅允许一个扩展在这台电脑上访问模型列表和对话接口。"+(granted?"清空 ID 并保存即可撤销。":"默认关闭。"),
+     "Edge / Chrome 扩展 ID",item.ExtensionID,granted?"保存":"确认授权",async(win,value)=>{
+      var id=value==""&&granted?"":ExtensionId(value);
+      Render(await Api(new{action="extension",Generation=gen,ID=item.ID,Target=id}));
+      Label("Message").Text=id==""?"已撤销此服务的扩展授权。":"已允许该扩展访问此服务。请将 /v1 地址填入插件。";
+     },box);
+  }
   void SharePort(Forward item,long gen){
    var extra=new StackPanel();
    var ttl=new ComboBox{ItemsSource=new[]{"长期有效","1 小时","1 天","7 天","自定义小时数"},SelectedIndex=0,Height=35,Padding=new Thickness(8,5,8,5)};
@@ -182,7 +216,7 @@ namespace FnGit {
   }
   static object PortRowKey(Forward v){
    // 只保留影响显示和命令的字段。详情窗口直接从 state 读取最新流量与检查时间。
-   return new{v.ID,v.Name,v.Target,v.URL,v.WebURL,v.NAS,v.TCP,v.Bound,v.MappedPort,v.SharedBy,
+   return new{v.ID,v.Name,v.Target,v.URL,v.WebURL,v.ExtensionID,v.NAS,v.TCP,v.Bound,v.MappedPort,v.SharedBy,
     v.Enabled,v.Local,v.Online,v.Device,Info=v.Info==null?null:new{v.Info.Pinned,v.Info.Limit,v.Info.Expires,Statistics=v.Info.Usage!=null}};
   }
   void Option(ContextMenu menu,string text,Action run){
@@ -284,6 +318,10 @@ namespace FnGit {
      },true));
      ops.Children.Add(PortAction("复制地址",()=>Copy(item.WebURL)));
      Option(menu,"复制程序调用地址",()=>Copy(item.URL));
+     if(item.Online||!String.IsNullOrEmpty(item.ExtensionID)){
+      if(!String.IsNullOrEmpty(item.ExtensionID))text+="  ·  已授权扩展";
+      Option(menu,String.IsNullOrEmpty(item.ExtensionID)?"浏览器扩展授权…":"管理扩展授权…",()=>ExtensionSettings(item,gen));
+     }
     }
     if(item.Online&&s.Rules){
      if(item.Info!=null&&item.Info.Expires>0)text+="  ·  "+Expiry(item.Info.Expires);

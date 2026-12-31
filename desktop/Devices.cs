@@ -740,6 +740,10 @@ namespace FnGit {
      var tcp=Array.Find(state.Forwards,f=>f.NAS&&f.TCP);
      if(website==null||tcp==null||!ValidWebsite(website)||!ValidWebsite(state.Forwards[0])||B("GitNav").Visibility!=Visibility.Collapsed||B("TasksNav").Visibility!=Visibility.Collapsed)throw new Exception("独立网关入口异常");
      if(state.Devices[0].Transport!="ws")throw new Exception("没有使用首选通道");
+     string fixtureId="abcdefghijklmnopabcdefghijklmnop";
+     if(ExtensionId("chrome-extension://"+fixtureId+"/")!=fixtureId)throw new Exception("扩展来源解析异常");
+     Render(await Api(new{action="extension",Generation=state.Generation,ID=website.ID,Target=fixtureId}));
+     if(state.ExtensionCount!=1||!Array.Exists(state.Forwards,f=>f.ID==website.ID&&f.ExtensionID==fixtureId))throw new Exception("未保存单条扩展授权");
      await TestWebsite(state.Forwards[0]);
      await TestWebsite(website);
      var hint=await Api(new{action="suggest-port",ID=tcp.ID,Generation=state.Generation});
@@ -815,6 +819,9 @@ namespace FnGit {
     if(!state.Online||state.Generation==old||state.Forwards.Length!=expected||state.Forwards[0].ID!=savedID||!state.Forwards[0].Online||state.Forwards[1].Online||state.Devices[0].Services!=1)
      throw new Exception("重新连接后链接、计数或暂停状态异常");
     if(Program.Unified&&testProbe){
+     if(state.ExtensionCount!=1||!Array.Exists(state.Forwards,f=>f.NAS&&!f.TCP&&!String.IsNullOrEmpty(f.ExtensionID)))throw new Exception("重连后本机扩展授权丢失");
+     Render(await Api(new{action="extensions-clear",Generation=state.Generation}));
+     if(state.ExtensionCount!=0||state.ExtensionError)throw new Exception("清除扩展授权失败");
      if(needsLogin!=null)throw new Exception("连接恢复后仍提示登录失效");
      if(state.Devices[0].Transport!="http")throw new Exception("未切换到 HTTP 备用通道");
      await TestWebsite(Array.Find(state.Forwards,f=>f.NAS&&!f.TCP));

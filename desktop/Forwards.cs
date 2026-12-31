@@ -22,7 +22,7 @@ namespace FnGit {
  }
  public class Forward {
   public RuleInfo Info;
-  public string ID, Name, Target, URL, WebURL;
+  public string ID, Name, Target, URL, WebURL, ExtensionID;
   public bool NAS,TCP,Bound;
   public int MappedPort;
   public string SharedBy;
