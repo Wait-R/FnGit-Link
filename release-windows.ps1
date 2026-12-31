@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location -LiteralPath $PSScriptRoot
+. "$PSScriptRoot/standalone/release-checks.ps1"
 $repo = 'Wait-R/FnGit-Link'
 $branch = 'fn-gateway'
 if (-not $Version) { $Version = (Get-Content -LiteralPath 'standalone/windows-version.txt' -Raw).Trim() }
@@ -33,16 +34,17 @@ $KeyFile = (Resolve-Path -LiteralPath $KeyFile).Path
 $go = Join-Path $PSScriptRoot '.tools\go\bin\go.exe'
 if (!(Test-Path -LiteralPath $go)) { $go = (Get-Command go.exe).Source }
 $remote = git remote get-url origin
-if ($remote -notmatch 'Wait-R/FnGit-Link') { throw '远端不是目标仓库 Wait-R/FnGit-Link' }
+if ($remote -notmatch '^(https://github\.com/|git@github\.com:)Wait-R/FnGit-Link(\.git)?$') { throw '远端不是目标仓库 Wait-R/FnGit-Link' }
 $current = (git rev-parse --abbrev-ref HEAD).Trim()
 if ($current -ne $branch) { throw "只能在 $branch 分支准备 Windows 发布，当前为 $current" }
 $dirty = git status --porcelain --untracked-files=no
 if ($dirty) {
-    throw '工作区有已跟踪文件的未提交修改，请先提交或暂存后再发布'
+    throw '工作区有已跟踪文件的未提交修改，请先完成提交'
 }
 $head = (git rev-parse HEAD).Trim()
 if (-not $Commit) { $Commit = $head }
-$Commit = (git rev-parse $Commit).Trim()
+$Commit = (git rev-parse --verify --end-of-options "$Commit^{commit}").Trim()
+if ($Commit -cne $head) { throw '发布提交必须与当前检出的源码一致' }
 # 核对提交确实在远端开发分支历史中。
 $refspec = 'refs/heads/' + $branch + ':refs/remotes/origin/' + $branch
 git fetch origin $refspec | Out-Null
@@ -69,6 +71,14 @@ if (-not $Exe) {
 }
 if (!(Test-Path -LiteralPath $Exe)) { throw '找不到 Windows 安装包' }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
+$proof = $null
+$requiredCommit = ''
+if ($Publish) {
+    if ((Get-GatewayBuildRevision) -cne $Commit) { throw '当前源码尚未完整提交' }
+    $requiredCommit = $Commit
+    $proof = Get-Content -LiteralPath "$Exe.build.json" -Raw | ConvertFrom-Json
+}
+Assert-GatewayBinary $Exe $Version $requiredCommit $proof
 $out = Join-Path $PSScriptRoot "dist\windows\$Version"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 # 签名工具先在被忽略的 .tools 暂存目录生成清单（部分受限工作树中 Go 程序无法直接在其中创建新文件），
@@ -78,6 +88,7 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 $name = "FnGateway-$Version-windows-x64.exe"
 $stageExe = Join-Path $stage $name
 Copy-Item -LiteralPath $Exe -Destination $stageExe -Force
+Assert-GatewayBinary $stageExe $Version $requiredCommit $proof
 & $go run ./cmd/release manifest -exe $stageExe -version $Version -min-fnos $MinFnOS -notes-file $NotesFile -out $stage -key $KeyFile
 if ($LASTEXITCODE -ne 0) { throw '生成签名清单失败' }
 & $go run ./cmd/release verify -dir $stage -version $Version
@@ -103,11 +114,11 @@ $existing = gh release view $tag --repo $repo 2>$null
 $existsCode = $LASTEXITCODE
 $PSNativeCommandUseErrorActionPreference = $true
 if ($existsCode -eq 0) { throw "GitHub 已存在发布 $tag，拒绝覆盖" }
+Assert-GatewayBinary $Exe $Version $Commit $proof
 gh release create $tag --repo $repo --target $Commit --title "Fn统一网关 Windows $Version" --notes-file $NotesFile --latest=false @assets
 if ($LASTEXITCODE -ne 0) { throw '创建 GitHub Release 失败' }
 $view = gh release view $tag --repo $repo --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
 if ($view.tagName -ne $tag -or $view.isDraft -or $view.isPrerelease) { throw '远端发布状态与预期不符' }
 $names = @($view.assets | ForEach-Object { $_.name } | Sort-Object)
-$want = @('FnGateway-' + $Version + '-windows-x64.exe', 'SHA256SUMS.txt', 'update.json', 'update.json.sig') | Sort-Object
-if (($names -join ',') -ne ($want -join ',')) { throw '远端附件清单与预期不符：' + ($names -join ', ') }
+Assert-GatewayAssets $name $names
 Write-Host "已创建 GitHub Release：https://github.com/$repo/releases/tag/$tag"

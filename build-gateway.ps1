@@ -58,10 +58,7 @@ try {
         $distRoot = Join-Path $PSScriptRoot 'dist\FnGateway.exe'
         Copy-Item -LiteralPath $BuiltinExe -Destination $distRoot -Force
     } else {
-        $engine = Join-Path $stage 'engine.exe'
-        & $go build -buildvcs=false -trimpath -ldflags "-s -w -X fngitlink/internal/client.gatewayRelease=$winVersion" -o $engine ./cmd/helper
-        if ($LASTEXITCODE -ne 0) { throw '客户端引擎构建失败' }
-        $win = & "$PSScriptRoot/build-windows-gateway.ps1" -Version $winVersion -Engine $engine -OutDir (Join-Path $PSScriptRoot "dist\windows\$winVersion")
+        $win = & "$PSScriptRoot/build-windows-gateway.ps1" -Version $winVersion -OutDir (Join-Path $PSScriptRoot "dist\windows\$winVersion")
         if ($LASTEXITCODE -ne 0 -or !$win -or !(Test-Path -LiteralPath $win.File)) { throw 'Windows 客户端构建失败' }
         Copy-Item -LiteralPath $win.File -Destination $stagedDesktop -Force
         $builtinSource = (Resolve-Path -LiteralPath $win.File).Path

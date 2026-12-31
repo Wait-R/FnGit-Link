@@ -11,6 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location -LiteralPath $PSScriptRoot
+. "$PSScriptRoot/standalone/release-checks.ps1"
+$revision = if (!$Engine -and !$Icon) { Get-GatewayBuildRevision } else { '' }
 if (-not $Version) { $Version = (Get-Content -LiteralPath 'standalone/windows-version.txt' -Raw).Trim() }
 if ($Version -notmatch '^[0-9]{1,4}([.][0-9]{1,4}){2}(-[0-9]{1,4})?$') { throw 'Windows 客户端版本格式错误' }
 $go = Join-Path $PSScriptRoot '.tools\go\bin\go.exe'
@@ -45,6 +47,9 @@ try {
     if (-not $NoCopyDistRoot) { Copy-Item -LiteralPath $desktop -Destination (Join-Path $PSScriptRoot 'dist\FnGateway.exe') -Force }
     $item = Get-Item -LiteralPath $target
     $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (!$revision -or (Get-GatewayBuildRevision) -cne $revision) { $revision = '' }
+    @{ Commit=$revision; Version=$Version; SHA256=$hash } | ConvertTo-Json |
+        Set-Content -LiteralPath "$target.build.json" -Encoding utf8NoBOM
     Write-Host "已构建 Windows 客户端 $Version，文件 $name，字节数 $($item.Length)"
     Write-Host "SHA-256 $hash"
     [pscustomobject]@{ Version = $Version; File = $target; Name = $name; Size = $item.Length; SHA256 = $hash }
