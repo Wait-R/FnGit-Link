@@ -26,7 +26,7 @@ try {
 $refs=@("$framework\WPF\PresentationCore.dll","$framework\WPF\PresentationFramework.dll","$framework\WPF\WindowsBase.dll","$framework\System.Xaml.dll",'System.Net.Http.dll','System.Web.Extensions.dll','System.Windows.Forms.dll','System.Drawing.dll',$core,$wpf)
 $flags=$refs|ForEach-Object {"/reference:$_"}
 $define=if($Gateway){"/define:UNIFIED"}else{"/define:FNGIT"}
-$sources=@("$PSScriptRoot\RuleDetails.cs", "$PSScriptRoot\Ports.cs", "$PSScriptRoot\Program.cs", "$PSScriptRoot\Devices.cs", "$PSScriptRoot\Forwards.cs", "$PSScriptRoot\Tasks.cs")
+$sources=@("$PSScriptRoot\RuleDetails.cs", "$PSScriptRoot\Ports.cs", "$PSScriptRoot\Program.cs", "$PSScriptRoot\Devices.cs", "$PSScriptRoot\Recovery.cs", "$PSScriptRoot\Forwards.cs", "$PSScriptRoot\Tasks.cs")
 if(Test-Path -LiteralPath "$PSScriptRoot\Updates.cs"){ $sources += "$PSScriptRoot\Updates.cs" }
 $genDir=$null
 try {

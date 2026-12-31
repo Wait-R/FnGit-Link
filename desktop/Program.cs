@@ -92,12 +92,12 @@ namespace FnGit {
   public int Limit;
   public bool Auto;
   public string Origin,Redirect,Mode,Key,uid,backend;
-  public bool Online,Ready,Rules;
+  public bool Online,Ready,Rules,IdentityChanged;
   public int Suggested;
   public string Warning;
   public Forward[] Forwards,Inactive;
   public GatewayDevice[] Devices;
-  public string DeviceName,Username,AccountID;
+  public string DeviceName,Username,AccountID,Profile;
   public Permission[] Outgoing;
   public int Port,Rate;
   public long Requests,Generation;
@@ -170,7 +170,7 @@ namespace FnGit {
   }
   Task polling;
   string entry="",device="";
-  string profileFile{get{return Path.Combine(Program.Home,"autoconnect.txt");}}
+  string profileFile{get{return Path.Combine(LoginHome,"autoconnect.txt");}}
   string catalogUser="",lastDir="";
   T Find<T>(string name) where T:FrameworkElement{return (T)((portView==null?null:portView.FindName(name))??main.FindName(name));}
   Button B(string n){return Find<Button>(n);}
@@ -215,40 +215,45 @@ namespace FnGit {
    }
    if(s.Rate!=state.Rate||String.IsNullOrEmpty(Label("RateHint").Text))Box("Rate").Text=s.Rate.ToString();
    Label("RateHint").Text=(s.Rate>0?"当前上限 "+s.Rate+" KiB/s":"当前不限速")+(Program.Unified?"  ·  只影响本机当前网关。":"  ·  本端口生效。全站限速请在飞牛端设置。");
+   bool ready=s.Ready&&(!state.Ready||changed);
    state=s;
+   if(s.Online&&Program.Unified){attempts=0;nextRecovery=DateTime.MinValue;}
    if(changed&&Program.Unified)Box("PortSearch").Clear();
-   if(s.Online)needsLogin=null;
+   if(s.IdentityChanged)CloseSession();
+   if(s.Online||s.IdentityChanged)needsLogin=null;
    bool expired=needsLogin!=null;
    if(Program.Unified)B("OpenSession").Content=expired&&login!=null?"打开登录页":"查看连接";
-   Label("Status").Text=expired?"●   需登录":s.Online?"●   已连接  ·  "+(Program.Unified?(s.Username??"飞牛"):new Uri(s.Origin).Authority):session!=null?"●   等待连接":"●   未连接";
+   Label("Status").Text=s.IdentityChanged?"●   账号已变化":expired?"●   需登录":s.Online?"●   已连接  ·  "+(Program.Unified?(s.Username??"飞牛"):new Uri(s.Origin).Authority):session!=null?"●   等待连接":"●   未连接";
    Label("Status").Foreground=Color(s.Online?"#006B50":"#495F76");
    Find<Border>("Badge").Background=Color(s.Online?"#D5F5E9":"#E5EAF1");
-   if(tray!=null)tray.Text=expired?"Fn统一网关 · 需重新登录":s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
+   if(tray!=null)tray.Text=s.IdentityChanged?"Fn统一网关 · 请确认账号":expired?"Fn统一网关 · 需重新登录":s.Online?"Fn统一网关 · 已连接":session!=null?"Fn统一网关 · 等待重连":"Fn统一网关 · 未连接";
    if(Program.Unified){
     B("ManagePorts").IsEnabled=s.Online;
     if(!testing&&changed&&s.Online&&Find<StackPanel>("ConnectionPage").Visibility==Visibility.Visible)Select("Map");
    }
    RenderForwards(s);
-   Visible("RetrySession",session!=null&&!s.Online&&login==null);
+   Visible("RetrySession",!s.IdentityChanged&&session!=null&&!s.Online&&login==null);
    B("RetrySession").IsEnabled=!cloning;
    Visible("CompleteLogin",login!=null&&!expired);
-   Visible("Disconnect",s.Online||session!=null||login!=null);
-   Visible("OpenSession",login!=null||session!=null&&!expired);
+   Visible("Disconnect",pinnedUID!=""||s.IdentityChanged||s.Online||session!=null||login!=null);
+   Visible("OpenSession",!s.IdentityChanged&&(login!=null||session!=null&&!expired));
    B("Refresh").IsEnabled=s.Online;B("Browse").IsEnabled=s.Online;
-   Box("Address").IsReadOnly=s.Online||session!=null||login!=null;
-   Visible("Connect",!s.Online&&session==null&&login==null);
+   Box("Address").IsReadOnly=s.IdentityChanged||s.Online||session!=null||login!=null;
+   Visible("Connect",!s.IdentityChanged&&!s.Online&&session==null&&login==null);
    B("Disconnect").IsEnabled=B("Forget").IsEnabled=!cloning;
-   if(changed&&s.Online&&!String.IsNullOrEmpty(entry)){
+   if((Program.Unified?ready:changed&&s.Online)&&!String.IsNullOrEmpty(entry)){
     EnableFirstLaunch();
-    try{File.WriteAllText(Path.Combine(Program.Home,"device.txt"),entry);File.WriteAllLines(profileFile,new[]{entry,s.Origin});}
-    catch(IOException){Label("Message").Text="无法保存设备地址，下次需重新输入。";}
+    try{Remember(s);}
+    catch(Exception){Label("Message").Text="无法保存设备地址，下次需重新输入。";}
    }
    if(changed||!s.Online){
     if(!Program.Unified)ResetCatalog();
     if(changed&&s.Online&&session!=null)session.Hide();
-    if(expired){
+    if(s.IdentityChanged){
+     Label("SessionTip").Text=s.Warning;
+    }else if(expired){
      Label("SessionTip").Text=login!=null?"尚未登录或登录已失效。请打开登录页，登录后将自动连接。":"飞牛登录已失效。请点击「重新连接」并在飞牛页面登录。";
-    }else Label("SessionTip").Text=s.Online?"连接成功。下次启动时自动重连，点击「断开连接」可停止自动登录。":session!=null?"正在等待飞牛通道。可查看连接详情，长时间未恢复时点击「重新连接」。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
+    }else Label("SessionTip").Text=s.Online?"连接成功。重启后自动连接此设备和账号。点击「断开连接」可停止自动恢复。":session!=null?"正在自动恢复飞牛连接，已启用的端口将在连接后恢复。":login!=null?"请在飞牛窗口完成登录，助手会自动连接。登录过期时需重新验证。":"仅在可信局域网使用明文 HTTP。登录由内置飞牛页面完成。";
    }
    if(Program.Unified)RenderUpdate(s);
   }
@@ -292,7 +297,10 @@ namespace FnGit {
   async Task Poll(){
    try{
     var previous=state;
-    if(state.Online&&(InForwards||Program.Unified&&Array.Exists(state.Forwards??new Forward[0],v=>v.MappedPort>0))&&++refreshTicks%3==0)await RefreshLinks();
+    if(PendingLinks(state)&&DateTime.UtcNow>=refreshAfter){
+     refreshAfter=DateTime.UtcNow.AddSeconds(30);
+     Render(await Api(new{action="forward-list"}));
+    }else if(state.Online&&(InForwards||Program.Unified&&Array.Exists(state.Forwards??new Forward[0],v=>v.MappedPort>0))&&++refreshTicks%3==0)await RefreshLinks();
     else Render(await Api(new{action="status"}));
     if(Find<StackPanel>("TasksPage").Visibility==Visibility.Visible)await ReadTasks();
     if(state.Online&&(previous.Generation!=state.Generation||!previous.Online)){
@@ -403,8 +411,8 @@ namespace FnGit {
    app.MainWindow=main;
    Wire();Select("Connection");Render(new Reply());
    Label("Listen").Text="127.0.0.1  ·  "+port;
-   var previous=Path.Combine(Program.Home,"device.txt");
-   if(File.Exists(previous))Box("Address").Text=File.ReadAllText(previous);
+   Directory.CreateDirectory(LoginHome);
+   if(File.Exists(addressFile))Box("Address").Text=File.ReadAllText(addressFile).Trim();
    if(check){
     app.Startup+=async(s,e)=>{
      try{
@@ -449,13 +457,7 @@ namespace FnGit {
    tray.ContextMenu.MenuItems.Add(Program.Unified?"端口转发":"HTTP 转发",async(s,e)=>{Show();Select("Map");if(state.Online)await Guard(RefreshLinks);});
    if(Program.Unified)WireFavoriteMenu();
    tray.ContextMenu.MenuItems.Add("退出助手",(s,e)=>Quit());
-   if(File.Exists(profileFile)){
-    var last=File.ReadAllLines(profileFile);
-    if(last.Length==2&&last[0]==Box("Address").Text){
-     device=last[1];
-     app.Startup+=async(s,e)=>await Guard(Connect);
-    }
-   }
+   if(LoadConnection())app.Startup+=async(s,e)=>{Render(state);await Guard(ResumeConnection);};
    if(Program.Unified){
     main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(async()=>await ConfirmUpdateStartup()));
     Task.Run(()=>UpdateApplier.CleanOldFiles(Path.Combine(Program.Home,"updates")));

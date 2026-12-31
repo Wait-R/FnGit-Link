@@ -30,7 +30,7 @@ namespace FnGit {
   async Task<CoreWebView2Environment> EnvironmentForDevice(){
    if(browser==null){
     CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bin);
-    browser=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Home,"WebView"),new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-sync --no-first-run"));
+    browser=await CoreWebView2Environment.CreateAsync(null,Path.Combine(LoginHome,"WebView"),new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-sync --no-first-run"));
    }
    return browser;
   }
@@ -49,13 +49,14 @@ namespace FnGit {
    var w=new Window{Content=control,Title=title+"   ·   "+host,Width=bridge?915:1100,Height=720,MinHeight=440,MinWidth=660,WindowStartupLocation=WindowStartupLocation.CenterScreen};
    var probe=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
    bool accepted=false;
+   var health=new LoginProbe();
    w.Closing+=(s,e)=>{if(bridge&&!quitting&&w==session){e.Cancel=true;w.Hide();}};
    w.Closed+=(s,e)=>{
     probe.Stop();control.Dispose();if(w==manager)manager=null;
     if(needsLogin==w)needsLogin=null;
     if(w==login){login=null;if(!quitting)Render(state);}
    };
-   if(silent&&(bridge||authorize)){
+   if((silent||recovering||Program.Unified&&bridge&&login!=null&&!login.IsVisible)&&(bridge||authorize)){
     w.ShowActivated=false;w.ShowInTaskbar=false;w.Opacity=0;
     w.Show();w.Hide();w.Opacity=1;w.ShowInTaskbar=true;w.ShowActivated=true;
    }else w.Show();
@@ -95,25 +96,79 @@ namespace FnGit {
     };
     if(authorize||Program.Unified&&bridge){
      // FN Connect 在登录失效时也可能返回 200。只传回状态，登录信息留在官方页面。
-     if(bridge)probe.Interval=TimeSpan.FromSeconds(10);
+     if(Program.Unified){
+      w.IsVisibleChanged+=(s,e)=>{if(w.IsVisible)health.Next=DateTime.MinValue;};
+      core.NavigationStarting+=(s,e)=>{if(!e.Cancel)health.Navigating=true;};
+      core.ProcessFailed+=(s,e)=>{
+       if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited){
+        browser=null;health.BrowserLost=true;health.Loaded(false,DateTime.UtcNow);
+       }else if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
+        health.Loaded(false,DateTime.UtcNow);
+      };
+     }
      Func<Task> check=async()=>{
-      if(quitting||accepted||host=="https://fnos.net"||(bridge?(session!=w||state.Online||needsLogin==w):login!=w))return;
+      if(quitting||accepted||state.IdentityChanged||(bridge?session!=w:login!=w))return;
       try{
+       if(Program.Unified){
+        var now=DateTime.UtcNow;
+        if(!health.Due(now,state.Online,bridge))return;
+        if(health.Failed){
+         if(bridge){
+          if(!state.Online)await Recover(w,health);
+         }else if(health.BrowserLost)await ReopenLogin(w,health,url);
+         else core.Navigate(url);
+         return;
+        }
+       }
+       if(host=="https://fnos.net")return;
        if(new Uri(core.Source).GetLeftPart(UriPartial.Authority)!=host)return;
        var script=@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;fetch('/app/fngitlink/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)}).then(r=>r.ok?r.text():'').then(v=>{if(v==='FnGit Link ready')window.chrome.webview.postMessage('ready')}).catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()";
-       if(Program.Unified)script=@"(()=>{if(window.__fngitWaiting)return;window.__fngitWaiting=true;
+       if(Program.Unified)script=@"(()=>{
+        if(typeof stopped==='boolean'&&stopped&&document.getElementById('end')?.hidden){
+         window.chrome.webview.postMessage('stopped');return;
+        }
+        if(window.__fngitWaiting)return;window.__fngitWaiting=true;
         fetch('/app/fngateway/v1/session',{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)})
         .then(r=>r.status===401?'invalid token':r.ok?r.text():'')
-        .then(v=>{if(v==='FnGateway ready')window.chrome.webview.postMessage('ready');
-                  else if(v.trim()==='invalid token')window.chrome.webview.postMessage('expired')})
-        .catch(()=>{}).finally(()=>{window.__fngitWaiting=false})})()";
+        .then(v=>{if(v==='FnGateway ready'){
+           const idle=typeof stopped==='boolean'&&!stopped&&typeof retryTimer!=='undefined'&&retryTimer===null&&
+             document.getElementById('state')?.textContent==='已断开';
+           window.chrome.webview.postMessage(idle?'idle':'ready');
+          }
+                  else window.chrome.webview.postMessage(v.trim()==='invalid token'?'expired':'unavailable')})
+        .catch(()=>window.chrome.webview.postMessage('unavailable')).finally(()=>{window.__fngitWaiting=false})})()";
        await core.ExecuteScriptAsync(script);
       }catch(Exception){/* Navigation may have disposed the previous document. */}
      };
      core.WebMessageReceived+=(s,e)=>{
       Uri src;
-      if(quitting||accepted||(bridge?session!=w:login!=w)||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.GetLeftPart(UriPartial.Authority)!=host||host=="https://fnos.net")return;
-      if(Program.Unified&&e.WebMessageAsJson=="\"expired\""){ShowLoginRequired(w);return;}
+      if(quitting||accepted||health.Navigating||(bridge?session!=w:login!=w)||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.GetLeftPart(UriPartial.Authority)!=host||host=="https://fnos.net")return;
+      if(Program.Unified){
+       if(state.IdentityChanged||health.Stopped)return;
+       if(bridge&&e.WebMessageAsJson=="\"stopped\""){
+        if(busy)return;
+        health.Stopped=true;
+        w.Dispatcher.BeginInvoke(new Action(async()=>{
+         if(!quitting&&session==w)await Guard(Disconnect);
+        }));
+        return;
+       }
+       if(health.Expired(e.WebMessageAsJson=="\"expired\"")){
+        ShowLoginRequired(w);
+        if(!bridge&&!w.IsVisible)health.Next=DateTime.UtcNow.AddSeconds(30);
+        if(bridge&&!state.Online)w.Dispatcher.BeginInvoke(new Action(async()=>await Recover(w,health)));
+        return;
+       }
+       bool idle=bridge&&e.WebMessageAsJson=="\"idle\"";
+       if(!idle&&e.WebMessageAsJson!="\"ready\"")return;
+       bool renewed=needsLogin==w;
+       if(renewed){needsLogin=null;Render(state);}
+       if(bridge){
+        if(!state.Online&&(renewed||health.Stranded(DateTime.UtcNow,idle)))
+         w.Dispatcher.BeginInvoke(new Action(async()=>await Recover(w,health)));
+        return;
+       }
+      }
       if(bridge||e.WebMessageAsJson!="\"ready\"")return;
       var final=host;
       w.Dispatcher.BeginInvoke(new Action(async()=>{
@@ -128,7 +183,12 @@ namespace FnGit {
       }));
      };
      probe.Tick+=async(s,e)=>await check();
-     core.NavigationCompleted+=async(s,e)=>{if(e.IsSuccess)await check();};
+     core.NavigationCompleted+=async(s,e)=>{
+      if(e.WebErrorStatus==CoreWebView2WebErrorStatus.OperationCanceled)return;
+      bool available=e.IsSuccess&&(!Program.Unified||e.HttpStatusCode<500);
+      health.Loaded(available,DateTime.UtcNow);
+      if(available)await check();
+     };
      probe.Start();
     }
     core.NavigationCompleted+=(s,e)=>{if(!e.IsSuccess&&!quitting&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)Label("Message").Text="飞牛页面未加载成功，请检查地址、登录和网络。";};
@@ -138,6 +198,7 @@ namespace FnGit {
   }
   async Task Disconnect(){
    if(File.Exists(profileFile))File.Delete(profileFile);
+   pinnedUID=pinnedProfile="";nextRecovery=DateTime.MinValue;attempts=0;
    if(login!=null)login.Close();
    if(manager!=null)manager.Close();
    CloseSession();
@@ -150,22 +211,24 @@ namespace FnGit {
    var controller=await env.CreateCoreWebView2ControllerAsync(new System.Windows.Interop.WindowInteropHelper(main).Handle);
    try{controller.IsVisible=false;await controller.CoreWebView2.Profile.ClearBrowsingDataAsync();}
    finally{controller.Close();}
-   var file=Path.Combine(Program.Home,"device.txt");
+   var file=addressFile;
    if(File.Exists(file))File.Delete(file);
    Box("Address").Clear();entry=device="";
    Label("Message").Text="已清除登录信息。";
   }
   async Task RetrySession(){
-   if(cloning||session==null||login!=null)return;
+   if(cloning||session==null||login!=null||state.IdentityChanged)return;
    var latest=await Api(new{action="status"});
-   if(latest.Online||latest.Generation!=state.Generation){Render(latest);return;}
+   if(latest.Online||latest.IdentityChanged||latest.Generation!=state.Generation){Render(latest);return;}
    // 只重建已断开的会话，保留原有设备配置和自动连接偏好。
+   silent=false;
+   if(Program.Unified){await ReplacePairing(session,latest.Generation,null);return;}
    CloseSession();
    Render(await Api(new{action="disconnect"}));
    await Connect();
   }
   async Task Connect(){
-   if(cloning||login!=null||session!=null||state.Online)return;
+   if(cloning||login!=null||session!=null||state.Online||state.IdentityChanged)return;
    var input=Box("Address").Text.Trim();
    string first=input;
    if(!IsEntry(input)){
@@ -179,7 +242,8 @@ namespace FnGit {
    Render(state);
   }
   async Task ConnectDevice(string host){
-   var response=await Api(new{action="connect",url=host});
+   if(Program.Unified&&pinnedUID!=""&&host!=device)throw new Exception("设备地址已变化，请断开并确认后再连接。");
+   var response=await Api(new{action="connect",url=host,AccountID=pinnedUID,Profile=pinnedProfile});
    if(response.Origin!=host||!response.Redirect.StartsWith(host+Program.BasePath+"/#pair=",StringComparison.Ordinal))throw new Exception("连接地址异常。");
    Exception failure=null;
    try{
@@ -596,25 +660,25 @@ namespace FnGit {
    Render(await Api(new{action="status"}));
   }
   async Task TestFixture(){
-   if(Program.Unified)await TestUpdates();
+   if(Program.Unified){TestRecovery();await TestUpdates();}
    int fixture;
    if(!int.TryParse(Environment.GetEnvironmentVariable("FNGIT_TEST_PORT"),out fixture)||fixture<1024||fixture>65535||fixture==port)return;
    string url="http://127.0.0.1:"+fixture;
    Box("Address").Text=url+Program.BasePath+"/";
    await Connect();
-   bool sawExpiry=false;
    try{
-    for(int i=0;i<90;++i){
-     if(Program.Unified&&needsLogin!=null&&needsLogin==login){
-      if(!Label("SessionTip").Text.Contains("登录已失效")||B("CompleteLogin").Visibility==Visibility.Visible||B("OpenSession").Visibility!=Visibility.Visible)throw new Exception("未显示重新登录提示");
-      sawExpiry=true;
-     }
+    for(int i=0;i<(Program.Unified?160:90);++i){
+     if(Program.Unified&&needsLogin!=null)throw new Exception("短暂失效或网络错误被误判为登出");
      await Task.Delay(150);
      var s=await Api(new{action="status"});
      if(s.Online){Render(s);break;}
     }
     if(!state.Online||state.Origin!=url)throw new Exception("loopback desktop pairing failed");
-    if(Program.Unified&&(!sawExpiry||needsLogin!=null))throw new Exception("会话过期提示或登录恢复异常");
+    if(Program.Unified){
+     var saved=File.ReadAllLines(profileFile);
+     if(saved.Length!=4||saved[1]!=url||saved[2]!="1000"||saved[3]!=state.Profile||!LoadConnection())
+      throw new Exception("未持久化已验证的设备与账号");
+    }
     if(!Program.Unified){
      await Catalog();
      if(catalogUser!="1000"||!Projects.Items.Contains("Orchid"))throw new Exception("catalog mismatch");
@@ -725,16 +789,25 @@ namespace FnGit {
     string savedID=state.Forwards[0].ID;
     await RetrySession();
     if(!state.Online||state.Generation!=old)throw new Exception("误重置了活跃连接");
-    if(Program.Unified)using(var mock=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}))
-     using(var r=await mock.GetAsync(url+"/test-expire"))r.EnsureSuccessStatusCode();
-    Render(await Api(new{action="disconnect"}));
     if(Program.Unified){
-     for(int i=0;i<90&&needsLogin==null;i++)await Task.Delay(150);
-     if(session==null||needsLogin!=session||!Label("SessionTip").Text.Contains("重新连接"))throw new Exception("断线后未提示重新登录");
+     using(var mock=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})){
+      using(var r=await mock.GetAsync(url+"/test-expire"))r.EnsureSuccessStatusCode();
+      await ((WebView2)session.Content).CoreWebView2.ExecuteScriptAsync("stopNow()");
+      for(int i=0;i<120&&(login==null||needsLogin!=login);i++){
+       await Task.Delay(150);Render(await Api(new{action="status"}));
+      }
+      if(login==null||login.IsVisible||needsLogin!=login||!Label("SessionTip").Text.Contains("登录已失效")||
+         B("CompleteLogin").Visibility==Visibility.Visible||B("OpenSession").Visibility!=Visibility.Visible)
+       throw new Exception("持续失效未进入后台登录等待");
+      // 只改变模拟站点的登录状态，不点击重连或启动新实例。
+      using(var r=await mock.GetAsync(url+"/test-renew"))r.EnsureSuccessStatusCode();
+     }
+    }else{
+     Render(await Api(new{action="disconnect"}));
+     if(B("RetrySession").Visibility!=Visibility.Visible)throw new Exception("等待时缺少重连入口");
+     await RetrySession();
     }
-    if(B("RetrySession").Visibility!=Visibility.Visible)throw new Exception("等待时缺少重连入口");
-    await RetrySession();
-    for(int i=0;i<90;++i){
+    for(int i=0;i<(Program.Unified?270:90);++i){
      await Task.Delay(150);
      var s=await Api(new{action="status"});
      if(s.Online){Render(s);break;}
@@ -748,6 +821,13 @@ namespace FnGit {
      await TestTCP(false);
      await RefreshLinks();
      if(!Pinned(state.Forwards[0])||state.Forwards[0].Name!="团队看板"||state.Forwards[0].Info.Limit!=96)throw new Exception("未恢复规则设置");
+    }
+    if(Program.Unified){
+     await ((WebView2)session.Content).CoreWebView2.ExecuteScriptAsync("document.getElementById('end').click()");
+     for(int i=0;i<60&&(session!=null||busy);i++){
+      await Task.Delay(150);Render(await Api(new{action="status"}));
+     }
+     if(session!=null||login!=null||state.Online||LoadConnection()||pinnedUID!="")throw new Exception("主动断开后仍保留自动配对");
     }
     Console.WriteLine("Forward list and pause verified.");
     Console.WriteLine(Program.Unified?"独立版 WebView2 配对和网页访问通过。":"Embedded WebView2 paired, catalog and real Git clone verified.");

@@ -84,6 +84,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 	var complete atomic.Bool
 	var upgrades, sessionChecks atomic.Int32
 	var expire atomic.Bool
+	var firstVisit atomic.Int64
 	var page string
 	var bindPort int
 	if unified {
@@ -110,11 +111,24 @@ func runDesktopFixture(t *testing.T, unified bool) {
 		g.ServeHTTP(httptest.NewRecorder(), user)
 		fixture, err := os.ReadFile("testdata/portal.html")
 		must(t, err)
-		page = strings.NewReplacer("__PORT__", strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port), "__TCP__", strconv.Itoa(echo.Addr().(*net.TCPAddr).Port)).Replace(string(fixture))
+		page = strings.NewReplacer("__CLIENT_VERSION__", strings.TrimSpace(string(raw)), "__PORT__", strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port), "__TCP__", strconv.Itoa(echo.Addr().(*net.TCPAddr).Port)).Replace(string(fixture))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Trim-Userid", "1000")
 		if unified {
+			// 模拟登录 Windows 时网络尚未就绪，页面脚本运行前导航已经失败。
+			if r.URL.Path == "/" && !complete.Load() {
+				firstVisit.CompareAndSwap(0, time.Now().UnixMilli())
+				if time.Since(time.UnixMilli(firstVisit.Load())) < 2*time.Second {
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+					return
+				}
+			}
 			r.Header.Set("X-Trim-Isadmin", "true")
 			r.Header.Set("X-Trim-Username", "工作账号")
 			// 第二次配对拒绝升级，确认真实桌面端能回退到同一账号的 HTTP 通道。
@@ -127,7 +141,12 @@ func runDesktopFixture(t *testing.T, unified bool) {
 				w.WriteHeader(204)
 				return
 			}
-			if r.URL.Path == link.GatewayBase+"/v1/session" && expire.Swap(false) {
+			if r.URL.Path == "/test-renew" && expire.Load() {
+				expire.Store(false)
+				w.WriteHeader(204)
+				return
+			}
+			if expire.Load() && (r.URL.Path == link.GatewayBase+"/v1/session" || strings.HasPrefix(r.URL.Path, link.GatewayBase+"/bridge/")) {
 				http.Error(w, "请重新登录", 401)
 				return
 			}
@@ -188,7 +207,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 			post("asset?name=Orchid&tag=v1&file="+file, file)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-selftest", "-port", strconv.Itoa(freePort(t)))
 	cmd.Env = append(os.Environ(), "FNGIT_TEST_PORT="+strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port), "FNGIT_TEST_TASKS=1", "FNGIT_TEST_MODEL="+strconv.Itoa(model.Listener.Addr().(*net.TCPAddr).Port))
@@ -204,7 +223,7 @@ func runDesktopFixture(t *testing.T, unified bool) {
 		if !complete.Load() {
 			t.Fatal("配置页未完成测试")
 		}
-		t.Log("独立网关 WebView2 登录恢复、端口校验、搜索、置顶、更多操作定位与刷新、托盘菜单、服务检查、改名、流量、限时授权、TCP 推荐与映射、网页代理及备用通道恢复通过")
+		t.Log("独立网关 WebView2 启动断网恢复、单次失效确认、持续失效、自动续接、主动断开、持久化、端口校验、搜索、置顶、更多操作定位与刷新、托盘菜单、服务检查、改名、流量、限时授权、TCP 推荐与映射、网页代理及备用通道恢复通过")
 		return
 	}
 	t.Log("Windows WebView2 配对、真实克隆、连接诊断、双附件保存、HTTP 和模型检测、断线重连与链接恢复自检通过")
