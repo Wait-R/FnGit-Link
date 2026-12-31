@@ -203,7 +203,8 @@ func loadUpdateSettings(path string) UpdateSettings {
 	if err != nil {
 		return def
 	}
-	var s UpdateSettings
+	// 旧配置缺失的字段保留保护性默认值，显式关闭的选项按原值处理。
+	s := def
 	if json.Unmarshal(data, &s) != nil {
 		return def
 	}
@@ -738,6 +739,13 @@ func writeUpdateFile(path string, data []byte) error {
 
 func (m *updateManager) download(ctx context.Context, target release.Candidate) string {
 	version := target.Version
+	// 离线启动时较高版本可能暂不可选。重新配对后先在后台复验原包，避免重复下载。
+	if manifest, _, err := m.verifyStagedDir(version); err == nil && manifest == target.Manifest {
+		if ctx.Err() != nil {
+			return downloadFailure(ctx.Err(), ctx)
+		}
+		return ""
+	}
 	dir := m.stagedDir(version)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return updateErrStorage

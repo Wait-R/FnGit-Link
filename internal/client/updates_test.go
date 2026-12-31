@@ -1264,3 +1264,37 @@ func TestUpdateHandoff(t *testing.T) {
 		done()
 	}
 }
+
+func TestUpdateReconnectReusesCompatibleSignedFile(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.addRelease("0.4.1", "0.4.0", "仅新飞牛可用", nil)
+	c, base, dir := updateTestClient(t, f, "0.3.1", "")
+	h := http.Header{"X-Fngit-Version": {"0.4.0"}}
+	c.setUpdateServer(h)
+	checkSettled(t, c, base)
+	waitUpdate(t, c, "就绪", func(s *UpdateStatus) bool { return s.Ready && !s.Downloading })
+	settings := defaultUpdateSettings()
+	settings.AutoDownload = false
+	setUpdateSettingsAction(t, base, settings)
+	calls := f.assetCalls.Load()
+	f.setAssetFailure(release.FileName("0.4.1"), 503)
+	restarted, url, _ := updateTestClient(t, f, "0.3.1", dir)
+	if s := restarted.status().Update; s.Ready || s.HasUpdate {
+		t.Fatal("未确认飞牛版本前不应安装")
+	}
+	restarted.setUpdateServer(h)
+	operate(t, url, `{"action":"update-download"}`, 200)
+	s := waitUpdate(t, restarted, "重新验签", func(s *UpdateStatus) bool { return !s.Downloading })
+	if !s.Ready || f.assetCalls.Load() != calls {
+		t.Fatal("已有可用签名包，重连后却依赖外部下载")
+	}
+}
+
+func TestUpdateLegacySettingsKeepProtection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	must(t, os.WriteFile(path, []byte(`{"AutoDownload":false,"RollbackOnFailure":false}`), 0600))
+	s := loadUpdateSettings(path)
+	if s.AutoDownload || !s.StableOnly || !s.DelayOnActive || s.AutoInstall {
+		t.Fatal("旧版未填写的选项丢失了保护默认值")
+	}
+}
