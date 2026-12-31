@@ -153,7 +153,7 @@ namespace FnGit {
         }));
         return;
        }
-       if(health.Expired(e.WebMessageAsJson=="\"expired\"")){
+       if(health.Expired(e.WebMessageAsJson=="\"expired\"",DateTime.UtcNow)){
         ShowLoginRequired(w);
         if(!bridge&&!w.IsVisible)health.Next=DateTime.UtcNow.AddSeconds(30);
         if(bridge&&!state.Online)w.Dispatcher.BeginInvoke(new Action(async()=>await Recover(w,health)));

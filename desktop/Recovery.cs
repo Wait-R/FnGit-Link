@@ -7,7 +7,7 @@ using System.Windows;
 namespace FnGit {
  // 每个页面独立计算失败次数，上一页的失败不影响新配对。
  internal sealed class LoginProbe {
-  public int Invalid;
+  DateTime invalidSince;
   public bool Navigating,Failed,Stopped,BrowserLost;
   public DateTime Next,Offline;
   int failures;
@@ -16,9 +16,11 @@ namespace FnGit {
    if(ok){failures=0;Next=DateTime.MinValue;return;}
    Next=now.AddSeconds(Math.Min(300,5*(1<<Math.Min(failures++,6))));
   }
-  public bool Expired(bool invalid){
-   Invalid=invalid?Math.Min(2,Invalid+1):0;
-   return Invalid>=2;
+  public bool Expired(bool invalid,DateTime now){
+   // 飞牛首页跳转时同一秒可能完成多次导航。给官方登录续期留出时间。
+   if(!invalid){invalidSince=DateTime.MinValue;return false;}
+   if(invalidSince==DateTime.MinValue||now<invalidSince)invalidSince=now;
+   return now-invalidSince>=TimeSpan.FromSeconds(4);
   }
   public bool Stranded(DateTime now,bool idle){
    // 留出原页面的 30 秒握手时间。已明确停止重试的页面可以更早恢复。
@@ -120,8 +122,11 @@ namespace FnGit {
   void TestRecovery(){
    var p=new LoginProbe();
    var now=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
-   if(p.Expired(true)||p.Expired(false)||p.Expired(true)||!p.Expired(true)||p.Expired(false))
-    throw new Exception("失效确认应忽略一次异常和网络失败");
+   if(p.Expired(true,now)||p.Expired(true,now.AddMilliseconds(250))||p.Expired(true,now.AddSeconds(3)))
+    throw new Exception("快速跳转时不能立即判定登录过期");
+   if(p.Expired(false,now.AddSeconds(4))||p.Expired(true,now.AddSeconds(5))||
+      !p.Expired(true,now.AddSeconds(9))||p.Expired(false,now.AddSeconds(10)))
+    throw new Exception("失效确认应忽略一次异常，并在收到其他结果后重新计时");
    foreach(int seconds in new[]{5,10,20,40,80,160,300,300}){
     p.Loaded(false,now);
     if(p.Due(now.AddSeconds(seconds-1),false,false)||!p.Due(now.AddSeconds(seconds),false,false))
