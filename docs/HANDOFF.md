@@ -1,16 +1,30 @@
-# Fn统一网关 · 0.3.1-1 开发交接
+# Fn统一网关 · Windows 0.3.2 开发交接
 
-只在 [fn-gateway 独立分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 维护网关。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 留在 main。[修订明细](Fn统一网关-0.3.1-1修订.md) · [使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md) · [客户端独立发布计划](Fn统一网关-客户端独立发布计划.md)
+只在 [fn-gateway 独立分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 维护网关。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 留在 main。[本轮修订与设备授权调研](Fn统一网关-0.3.2修订.md) · [上版修订](Fn统一网关-0.3.1-1修订.md) · [使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md) · [客户端独立发布计划](Fn统一网关-客户端独立发布计划.md)
 
-## 0.3.1-1 当前状态
+## 0.3.2 当前状态
+
+本轮仅修改 Windows 客户端和测试。飞牛实机仍是 0.3.1-1，保留原协议、用户、应用标识、转发和分享数据。源码已更新，未发布安装包，未替换日常程序。飞牛的内置下载不会跟随源码提交变化。
+
+- `internal/client/client.go` 和 `forwards.go` 在开放通道前验证账号与目录标识。原页面重新建立套接字时保留绑定。手动断开清除绑定。桌面重建页面时通过 `retire-pairing` 核对来源、代次和离线状态，避免断开刚恢复的连接。
+- `desktop/Recovery.cs` 保存上次成功连接的设备与非凭据身份标识。默认端口保留原目录，其他端口采用独立浏览器目录。原来两行配置缺少账号标识，首次成功配对后才有完整记录。无需更改现有转发文件。
+- `desktop/Devices.cs` 只向原设备发起会话检查，区分网络问题、明确失效、登录恢复和主动停止。已连接的通道不会因一次异常被重建。`desktop/Program.cs` 在托盘也补查尚未发布成功的已启用规则。失效后需要本人验证时不能绕过登录。
+- 排查时记录两端版本、断线时间、托盘状态、通道类型、自动重连次数和上游服务在本机是否可用。不要把账号、地址、固定链接、会话数据或原始请求写入版本库。通道 12 小时到期与账号有效期分开检查。
+- 当前公开接口不足以确认能用独立设备授权通过 FN Connect 的统一网关入口。后续如平台开放，先核实设备级撤销、续期和同账号多设备策略。暂未改变 fnOS 鉴权。
+
+当前进度可从 `d2eb14b` 的账号核对、`c21cd8a` 的 Windows 恢复和 `782a93d` 的提示时间修正开始查阅。两轮实测中 22 次受控中断均恢复。第二轮另有两次 7 秒超时未确定原因，继续复查时保留两端与本机的同步对照，分别记录 HTTP、TCP 耗时和连接代次。不要自动重放可能产生副作用的请求。
+
+本轮测试以[验收记录](Fn统一网关-验收记录.md)为准。先在项目根目录执行 `./build-windows-gateway.ps1` 和下方 Windows 自检。其余 Go、竞态、静态检查和替换器测试照旧。只改 Windows 版本时保留历史 FPK，勿用同一飞牛版本覆盖历史交付。校验旧 FPK 时请在独立目录配套使用构建记录指定的原内置 EXE。新版 Windows 的独立测试副本不能代替这个文件。
+
+## 0.3.1-1 安装与基线（历史）
 
 用户已安装 0.3.1-1。经 FN Connect 确认飞牛桌面、Windows 客户端与内置下载均为该版本。交付构建对应 `f2b0cf4`，未创建公开 Release 或标签。详见[实机验收记录](Fn统一网关-验收记录.md)。
 
-同一账号独立登录后可同时使用，短时测试未复现互踢。若再次出现「需登录」，先核对 `desktop/Devices.cs` 的会话探测与 `internal/gateway/pairing.js` 的通道重试。配对断开时会检查飞牛的登录响应。当前收到 401 或明确的无效令牌响应会显示需登录。单次提示不能确认另一台电脑触发了失效。另需区分 `internal/gateway/gateway.go` 中单条通道 12 小时的生命周期与飞牛登录有效期。后续重点复核断网、休眠及长时间运行后的官方续期和再次配对。
+同一账号独立登录后可同时使用，短时测试未复现互踢。若再次出现「需登录」，先核对 `desktop/Devices.cs` 的会话探测与 `internal/gateway/pairing.js` 的通道重试。配对断开时会检查飞牛的登录响应。0.3.1-1 收到 401 或明确的无效令牌响应会显示需登录。单次提示不能确认另一台电脑触发了失效。另需区分 `internal/gateway/gateway.go` 中单条通道 12 小时的生命周期与飞牛登录有效期。后续重点复核断网、休眠及长时间运行后的官方续期和再次配对。
 
 ### 版本与发布边界
 
-- 飞牛版本取 `standalone/package/manifest`，通过 `main.release` 注入 NAS。诊断、门户和握手使用网关自己的版本。Windows 版本取 `standalone/windows-version.txt`，同时注入 Go 引擎和桌面程序。本次两端均为 0.3.1-1。以后只改 Windows 可独立构建。
+- 飞牛版本取 `standalone/package/manifest`，通过 `main.release` 注入 NAS。诊断、门户和握手使用网关自己的版本。Windows 版本取 `standalone/windows-version.txt`，同时注入 Go 引擎和桌面程序。0.3.1-1 时两端同版。0.3.2 已使用 Windows 独立构建。
 - `build-gateway.ps1` 把内置客户端版本单独注入飞牛端，`standalone/verify.py` 按 FPK 构建记录检查内嵌 EXE。指定内置程序时，必须匹配 Rain、产品名与 Windows 版本。推荐包优先选已验证且兼容的最高版本。旧的 `/v1/helpers` 返回形状不变，详细信息见 `/v1/desktop`。
 - GitHub 发布标签为 `gateway-windows-v<版本>`。四个附件是 `FnGateway-<版本>-windows-x64.exe`、`update.json`、`update.json.sig` 和 `SHA256SUMS.txt`。清单的 `minFnOS` 指所需的飞牛端网关版本。Ed25519 签名覆盖原始清单。两端都内嵌 `internal/release/trusted_ed25519.pub`，私钥应单独保管。换公钥会影响旧客户端的验证，须另行安排。
 - 使用已提交的干净源码和默认引擎、图标构建。发布前核对推送目标、分支、远端历史、EXE 实际版本和同目录的 `.exe.build.json` 构建记录。该记录仅供本地核对，不作为第五个附件。发布脚本即使不传 `-Publish` 也会用到签名私钥，常规测试用离线检查脚本。
