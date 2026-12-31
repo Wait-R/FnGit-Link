@@ -50,6 +50,9 @@ type Status struct {
 	Key        string
 	Requests   int64
 	Update     *UpdateStatus `json:",omitempty"`
+
+	Profile         string `json:",omitempty"`
+	IdentityChanged bool   `json:",omitempty"`
 }
 type Client struct {
 	unified      bool
@@ -85,6 +88,10 @@ type Client struct {
 	handoffUntil time.Time
 	active       atomic.Int64
 	update       atomic.Pointer[updateManager]
+
+	// Serialized by actions, including when an existing page reconnects.
+	pinnedProfile, pinnedUID string
+	identityChanged          bool
 }
 
 func New(addr string) *Client { return &Client{addr: addr} }
@@ -212,6 +219,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			taskRequest
 			Action, URL, Key, Target, ReplaceID string
+			Profile, AccountID                  string
 			Generation                          uint64
 			Rate                                *int
 			Enabled, Models, TCP, Inspect       bool
@@ -227,7 +235,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare", "update-handoff", "update-resume":
+			case "validate", "connect", "disconnect", "retire-pairing", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare", "update-handoff", "update-resume":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
 				return
@@ -317,16 +325,36 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.waitUntil = time.Now().Add(5 * time.Minute)
 			c.mu.Unlock()
 		case "connect":
+			if (in.Profile != "" || in.AccountID != "") && (!c.unified || !validKey.MatchString(in.Profile) || !userID.MatchString(in.AccountID)) {
+				err = errors.New("自动连接的账号记录无效，请断开后重新连接")
+				break
+			}
 			var origin string
 			if origin, err = originAt(in.URL, c.base()); err == nil {
+				if c.unified && c.desktop && c.ticket == "" && c.pinnedProfile != "" && c.origin == origin && in.Profile == "" {
+					// The prior socket could have disappeared before the UI
+					// observed it. Retiring a page does not unpin the account.
+					in.Profile, in.AccountID = c.pinnedProfile, c.pinnedUID
+				}
 				c.disconnect()
 				c.mu.Lock()
 				c.origin = origin
+				c.pinnedProfile, c.pinnedUID = in.Profile, in.AccountID
 				c.ticket = rand.Text()
 				_, port, _ := net.SplitHostPort(c.addr)
 				redirect = origin + c.base() + "/#pair=" + port + "." + c.ticket
 				c.mu.Unlock()
 			}
+		case "retire-pairing":
+			// A socket may have reconnected while the desktop was opening
+			// the official login page. Never interrupt that socket.
+			if !c.unified || !c.desktop || c.identityChanged || c.peer != nil || c.generation != in.Generation || c.origin == "" || c.origin != in.URL {
+				err = errors.New("连接状态已变化，已取消重新配对")
+				break
+			}
+			c.mu.Lock()
+			c.ticket = ""
+			c.mu.Unlock()
 		case "disconnect":
 			c.disconnect()
 		case "share", "revoke", "settings":
@@ -413,6 +441,25 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 		c.actions.Unlock()
 		return
 	}
+	// Authenticate the namespace before exposing the socket to HTTP/TCP
+	// consumers or loading any local forwarding configuration.
+	var info link.Directory
+	if c.unified {
+		c.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		info, err = c.directory(ctx, s)
+		cancel()
+		if err != nil {
+			c.fwd.warning = "暂时无法核对网关账号，等待重新连接。"
+			c.actions.Unlock()
+			return
+		}
+		if !c.bindIdentity(info) {
+			c.actions.Unlock()
+			return
+		}
+		c.mu.Lock()
+	}
 	c.peer = s
 	c.generation++
 	c.setUpdateServer(headers)
@@ -422,7 +469,13 @@ func (c *Client) accept(w http.ResponseWriter, r *http.Request) {
 	}
 	c.paired = true
 	c.mu.Unlock()
-	_ = c.refreshForwards(context.Background(), s)
+	if c.unified {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = c.applyDirectory(ctx, s, info)
+		cancel()
+	} else {
+		_ = c.refreshForwards(context.Background(), s)
+	}
 	c.actions.Unlock()
 	defer func() {
 		c.actions.Lock()
@@ -462,6 +515,7 @@ func (c *Client) disconnect() {
 	c.setUpdateServer(nil)
 	c.detachQueue()
 	c.ticket = ""
+	c.pinnedProfile, c.pinnedUID, c.identityChanged = "", "", false
 	c.paired = false
 	c.traffic = nil
 	c.reconnects = 0

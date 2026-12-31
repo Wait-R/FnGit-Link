@@ -88,7 +88,19 @@ func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstre
 	var result struct{ Redirect string }
 	must(t, json.NewDecoder(res.Body).Decode(&result))
 	parts := strings.Split(result.Redirect, ".")
-	ticket := parts[len(parts)-1]
+	testBridge(t, c, base, origin, uid, parts[len(parts)-1], downstream)
+	for range 300 {
+		if c.status().Online {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("pair failed")
+}
+
+// Reuse a pairing page without issuing a fresh desktop "connect" command.
+func testBridge(t *testing.T, c *Client, base, origin, uid, ticket string, downstream func(int) bool) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	// Emulate two browser WebSockets. Only this loopback test harness supplies the fnOS identity.
@@ -134,13 +146,6 @@ func connectTestPeer(t *testing.T, c *Client, base, origin, uid string, downstre
 	}
 	go relay(a, b)
 	go relay(b, a)
-	for range 300 {
-		if c.status().Online {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("pair failed")
 }
 func TestService(t *testing.T) {
 	srv := nas(t)

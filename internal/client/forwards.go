@@ -232,6 +232,27 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		}
 		return errors.New(c.fwd.warning)
 	}
+	return c.applyDirectory(ctx, s, info)
+}
+
+func (c *Client) bindIdentity(info link.Directory) bool {
+	if !c.unified {
+		return true
+	}
+	if c.identityChanged || c.pinnedProfile != "" && (info.Profile != c.pinnedProfile || info.UID != c.pinnedUID) {
+		c.disconnect()
+		c.identityChanged = true
+		c.fwd.warning = "飞牛账号或设备已变化，已停止自动连接。请核对登录账号，断开后再连接。"
+		return false
+	}
+	c.pinnedProfile, c.pinnedUID = info.Profile, info.UID
+	return true
+}
+
+func (c *Client) applyDirectory(ctx context.Context, s *link.Socket, info link.Directory) error {
+	if !c.bindIdentity(info) {
+		return errors.New(c.fwd.warning)
+	}
 	if c.fwd.profile == "" {
 		c.fwd.profile = info.Profile
 		c.fwd.uid = info.UID
@@ -243,12 +264,16 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 		if c.desktop {
 			c.loadDevice()
 			if c.fwd.prefs.Alias != "" && len(info.Devices) > 0 {
+				var err error
 				info, err = c.directory(ctx, s)
 				if err != nil {
 					return errors.New("无法更新设备名称，请刷新")
 				}
 			}
 		}
+	}
+	if !c.bindIdentity(info) {
+		return errors.New(c.fwd.warning)
 	}
 	if c.fwd.profile != info.Profile || c.fwd.uid != info.UID {
 		c.disconnect()
@@ -278,9 +303,8 @@ func (c *Client) refreshForwards(ctx context.Context, s *link.Socket) error {
 			if c.fwd.warning == "" {
 				c.fwd.warning = "连接已发布，详情暂未更新，请刷新。"
 			}
-		} else if next.Profile != info.Profile || next.UID != info.UID {
-			c.disconnect()
-			return errors.New("设备或账号已变化，请重新连接")
+		} else if !c.bindIdentity(next) {
+			return errors.New(c.fwd.warning)
 		} else {
 			info = next
 		}
@@ -443,6 +467,9 @@ func (c *Client) changeForward(ctx context.Context, action, id, name, target str
 }
 func (c *Client) forwardStatus(st *Status) {
 	st.Warning = c.fwd.warning
+	if c.unified {
+		st.Profile, st.IdentityChanged = c.pinnedProfile, c.identityChanged
+	}
 	st.Rules = st.Online && c.fwd.rules
 	details := make(map[string]link.Listing)
 	if st.Rules {
