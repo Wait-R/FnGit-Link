@@ -1,8 +1,17 @@
-# Fn统一网关 · Windows 0.3.2 开发交接
+# Fn统一网关 · Windows 0.3.2-1 开发交接
 
-只在 [fn-gateway 独立分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 维护网关。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 留在 main。[本轮修订与设备授权调研](Fn统一网关-0.3.2修订.md) · [上版修订](Fn统一网关-0.3.1-1修订.md) · [使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md) · [客户端独立发布计划](Fn统一网关-客户端独立发布计划.md)
+只在 [fn-gateway 独立分支](https://github.com/Wait-R/FnGit-Link/tree/fn-gateway) 维护网关。原 [FnGit Link](https://github.com/Wait-R/FnGit-Link/tree/main) 留在 main。[浏览器扩展修订](Fn统一网关-0.3.2-1修订.md) · [登录恢复与设备授权调研](Fn统一网关-0.3.2修订.md) · [上版修订](Fn统一网关-0.3.1-1修订.md) · [使用说明](Fn统一网关-使用说明.md) · [验收记录](Fn统一网关-验收记录.md) · [客户端独立发布计划](Fn统一网关-客户端独立发布计划.md)
 
-## 0.3.2 当前状态
+## 0.3.2-1 当前状态
+
+Windows 访问端增加了每个服务独立的浏览器扩展授权。飞牛与提供端维持 0.3.1-1，本轮只做本地构建和分支推送，不发布 Release。实测范围见[验收记录](Fn统一网关-验收记录.md)。
+
+- `internal/client/website.go` 先校验回环地址与服务 Host，仅将扩展来源交给 `extensions.go`。精确授权后走内部固定接口链路，脱离网页 Cookie，保留流式响应。外部 `/f/`、控制接口、普通网页同源策略不变。
+- 授权按访问电脑本机端口、账号目录标识、UID 和服务 ID 保存。写入在 actions 锁内串行执行，请求只在取通道和授权快照时持有 mu 读锁。不要在等待流式响应时持有管理锁。清除、替换、断开时取消相关请求。
+- `desktop/Ports.cs` 提供单条授权、复制接口地址、撤销和本机批量清除。扩展 ID 不写入仓库。服务端无需知道浏览器扩展 ID。
+- 在下方常规检查之外运行 `./desktop/test-extension.ps1`，它在临时 Edge WebView2 配置中运行自建扩展。实机排查时先区分基础路径错误、网关来源限制、插件浏览器站点权限与上游鉴权。不要记录私人链接或授权头。
+
+## 0.3.2 登录恢复（历史）
 
 本轮仅修改 Windows 客户端和测试。飞牛实机仍是 0.3.1-1，保留原协议、用户、应用标识、转发和分享数据。源码已更新，未发布安装包，未替换日常程序。飞牛的内置下载不会跟随源码提交变化。
 
