@@ -36,7 +36,7 @@ namespace FnGit {
  public class UpdateApplyPlan {
   public string Token;
   public int OldPID;
-  public string OldVersion, NewVersion, TargetPath, StagedPath, ExpectedSHA256;
+  public string OldVersion, NewVersion, TargetPath, StagedPath, ExpectedSHA256, OldSHA256;
   public long ExpectedSize;
   public string[] Args;
   public string BackupPath, ReadyFile, ResultFile;
@@ -485,7 +485,9 @@ namespace FnGit {
     string backupPath=Path.Combine(rollbackDir,"FnGateway-"+SafeUpdateName(Program.GatewayVersion)+"-"+token+".exe");
     string readyFile=Path.Combine(readyDir,token+".json");
     string resultFile=Path.Combine(updatesDir,"result.json");
+    string oldHash=await Task.Run(()=>UpdateApplier.Preflight(currentExe,rollbackDir,stagedSize));
     var plan=new UpdateApplyPlan{
+     OldSHA256=oldHash,
      Token=token,
      OldPID=Process.GetCurrentProcess().Id,
      OldVersion=Program.GatewayVersion,
@@ -505,7 +507,10 @@ namespace FnGit {
     updaterExe=Path.Combine(updaterDir,"updater-"+token+".exe");
     string currentCopy=currentExe;
     string updaterCopy=updaterExe;
-    await Task.Run(()=>File.Copy(currentCopy,updaterCopy,true));
+    await Task.Run(()=>{
+     File.Copy(currentCopy,updaterCopy,false);
+     if(HashUpdateFile(updaterCopy)!=oldHash)throw new IOException("替换器副本校验失败。");
+    });
     if(quitting)return;
     handoffRequested=true;
     var reservation=await Api(new{action="update-handoff",Install=new{Generation=expected.Generation,Version=u.LatestVersion,SHA256=u.SHA256,Force=force,Automatic=automatic}});
@@ -574,7 +579,7 @@ namespace FnGit {
    Array.Copy(all,1,args,0,args.Length);
    return args;
   }
-  static bool AnotherUpdateInstanceRunning(string exePath){
+  internal static bool AnotherUpdateInstanceRunning(string exePath){
    int me=Process.GetCurrentProcess().Id;
    string target;
    try{target=Path.GetFullPath(exePath);}catch{target=exePath;}
@@ -595,12 +600,32 @@ namespace FnGit {
   static string HashUpdateFile(string path){
    return UpdateApplier.HashFile(path);
   }
-  // 新版本启动后写入就绪文件；尽力而为，不影响启动。
+  // WPF 消息循环、托盘和本机引擎均已就绪即可，无需等待外网或飞牛登录。
+  async Task ConfirmUpdateStartup(){
+   if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FNGATEWAY_UPDATE_TOKEN")))return;
+   try{
+    var reply=await Api(new{action="update-status"});
+    if(quitting||(!testing&&tray==null)||reply.Update==null||!reply.Update.Enabled||reply.Update.CurrentVersion!=Program.GatewayVersion)return;
+    SignalUpdateReady();
+    // 成功结果在替换器确认进程仍然存活后才生成，首次启动也要能显示。
+    for(int i=0;i<5&&!quitting;i++){
+     await Task.Delay(1000);
+     if(quitting)return;
+     var refreshed=await Api(new{action="update-status"});
+     var result=refreshed.Update==null?null:refreshed.Update.InstallResult;
+     if(result==null||!result.ok||result.version!=Program.GatewayVersion)continue;
+     if(state.Update!=null){state.Update.InstallResult=result;RenderUpdateView(state.Update);}
+     break;
+    }
+   }catch{}
+  }
   void SignalUpdateReady(){
    try{
     string token=Environment.GetEnvironmentVariable("FNGATEWAY_UPDATE_TOKEN");
     string ready=Environment.GetEnvironmentVariable("FNGATEWAY_UPDATE_READY");
     if(String.IsNullOrEmpty(token)||String.IsNullOrEmpty(ready))return;
+    Environment.SetEnvironmentVariable("FNGATEWAY_UPDATE_TOKEN",null);
+    Environment.SetEnvironmentVariable("FNGATEWAY_UPDATE_READY",null);
     string full=Path.GetFullPath(ready);
     string dir=Path.GetDirectoryName(full);
     if(!String.IsNullOrEmpty(dir))Directory.CreateDirectory(dir);
@@ -635,6 +660,43 @@ namespace FnGit {
     WriteResult(plan,false,false,"更新失败："+ex.GetBaseException().Message);
     return 1;
    }
+  }
+  internal static string Preflight(string exe,string rollback,long newSize){
+   var current=new FileInfo(exe);
+   if(current.IsReadOnly)throw new IOException("程序文件只读，请先解除只读。");
+   string root=Path.GetPathRoot(exe),other=Path.GetPathRoot(rollback);
+   long local=Math.Max(newSize,current.Length),copies=checked(2*current.Length);
+   if(String.Equals(root,other,StringComparison.OrdinalIgnoreCase))local=checked(local+copies);
+   else if(new DriveInfo(other).AvailableFreeSpace<copies)throw new IOException("备份目录可用空间不足。");
+   if(new DriveInfo(root).AvailableFreeSpace<local)throw new IOException("程序目录可用空间不足。");
+   foreach(string dir in new[]{current.DirectoryName,rollback}){
+    string probe=Path.Combine(dir,".gateway-probe-"+Guid.NewGuid().ToString("N"));
+    using(var f=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){f.WriteByte(1);}
+   }
+   return HashFile(exe);
+  }
+  internal static void CleanOldFiles(string root){
+   CleanOldFiles(root,"plans","apply-",".json");
+   CleanOldFiles(root,"ready","",".json");
+   CleanOldFiles(root,"updater","updater-",".exe");
+  }
+  static void CleanOldFiles(string root,string subdir,string prefix,string suffix){
+   try{
+    var dir=new DirectoryInfo(Path.Combine(root,subdir));
+    if(!dir.Exists||(dir.Attributes&FileAttributes.ReparsePoint)!=0||(dir.Parent.Attributes&FileAttributes.ReparsePoint)!=0)return;
+    var cutoff=DateTime.UtcNow.AddDays(-7);
+    foreach(var file in dir.EnumerateFiles(prefix+"*"+suffix)){
+     try{
+      if(file.LastWriteTimeUtc>=cutoff||(file.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+      if(file.Name.Length!=prefix.Length+32+suffix.Length||!file.Name.StartsWith(prefix,StringComparison.Ordinal)||!file.Name.EndsWith(suffix,StringComparison.Ordinal))continue;
+      string token=file.Name.Substring(prefix.Length,32);
+      if(!IsHex(token))continue;
+      string rollback=Path.Combine(root,"rollback");
+      if(subdir=="plans"&&Directory.Exists(rollback)&&Directory.GetFiles(rollback,"FnGateway-*-"+token+".exe").Length>0)continue;
+      file.Delete();
+     }catch{}
+    }
+   }catch{}
   }
   internal static string HashFile(string path){
    using(var sha=SHA256.Create())
@@ -671,6 +733,7 @@ namespace FnGit {
    if(String.Equals(target,staged,StringComparison.OrdinalIgnoreCase)||String.Equals(target,backup,StringComparison.OrdinalIgnoreCase))return "更新路径冲突";
    if(String.Equals(ready,result,StringComparison.OrdinalIgnoreCase))return "结果路径冲突";
    if(String.IsNullOrEmpty(plan.ExpectedSHA256)||plan.ExpectedSHA256.Length!=64||!IsHex(plan.ExpectedSHA256))return "安装包摘要格式无效";
+   if(String.IsNullOrEmpty(plan.OldSHA256)||plan.OldSHA256.Length!=64||!IsHex(plan.OldSHA256))return "原程序摘要格式无效";
    if(plan.ExpectedSize<=0)return "安装包大小无效";
    if(plan.WaitMS<=0)plan.WaitMS=30000;
    if(plan.WaitMS>300000)plan.WaitMS=300000;
@@ -761,8 +824,23 @@ namespace FnGit {
    try{if(!child.HasExited){child.Kill();child.WaitForExit(5000);}}catch{}
    try{child.Dispose();}catch{}
   }
+  static void RestartOriginal(UpdateApplyPlan plan,bool restored,string failure){
+   if(plan.RestartOnRollback==false)return;
+   try{
+    if(Desktop.AnotherUpdateInstanceRunning(plan.TargetPath))return;
+    if(!String.Equals(HashFile(plan.TargetPath),plan.OldSHA256,StringComparison.OrdinalIgnoreCase))throw new IOException("原程序摘要已变化。");
+    var info=new ProcessStartInfo(plan.TargetPath,JoinArguments(plan.Args)){
+     UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(plan.TargetPath)
+    };
+    using(var proc=Process.Start(info)){
+     if(proc==null)throw new IOException("无法启动原程序。");
+    }
+   }catch(Exception ex){
+    WriteResult(plan,false,restored,failure+" 自动重启原版本失败，请手动检查程序。"+ex.GetBaseException().Message);
+   }
+  }
   static int Apply(UpdateApplyPlan plan,string planFile){
-   string target=plan.TargetPath,backup=plan.BackupPath,tempNew=target+".update-new";
+   string target=plan.TargetPath,backup=plan.BackupPath,tempNew=target+".update-"+Guid.NewGuid().ToString("N");
    // 1. 等待旧版本退出（不强制结束未知进程）
    if(plan.OldPID>0){
     try{
@@ -777,57 +855,33 @@ namespace FnGit {
      return 1;
     }
    }
-   // 2. 校验暂存安装包
+   // 旧进程退出后，任何替换前失败都先记录，再尝试恢复原程序运行。
+   string oldHash=plan.OldSHA256;
+   bool copied=false;
    try{
-    if(!File.Exists(plan.StagedPath)){WriteResult(plan,false,false,"安装包文件不存在，未替换程序文件。");return 1;}
-    var stagedInfo=new FileInfo(plan.StagedPath);
-    if(stagedInfo.Length!=plan.ExpectedSize){WriteResult(plan,false,false,"安装包大小与预期不一致，未替换程序文件。");return 1;}
-    string stagedHash=HashFile(plan.StagedPath);
-    if(!String.Equals(stagedHash,plan.ExpectedSHA256,StringComparison.OrdinalIgnoreCase)){WriteResult(plan,false,false,"安装包校验失败（SHA-256 不一致），未替换程序文件。");return 1;}
-   }catch(Exception ex){
-    WriteResult(plan,false,false,"校验安装包失败，未替换程序文件："+ex.GetBaseException().Message);
-    return 1;
-   }
-   if(!File.Exists(target)){WriteResult(plan,false,false,"目标程序文件不存在，未替换程序文件。");return 1;}
-   // 3. 读取原程序摘要并备份
-   string oldHash;
-   try{oldHash=HashFile(target);}
-   catch(Exception ex){WriteResult(plan,false,false,"无法读取目标程序文件，未替换程序文件："+ex.GetBaseException().Message);return 1;}
-   try{
+    if(!File.Exists(plan.StagedPath))throw new IOException("安装包文件不存在。");
+    if(new FileInfo(plan.StagedPath).Length!=plan.ExpectedSize)throw new IOException("安装包大小与预期不一致。");
+    if(!String.Equals(HashFile(plan.StagedPath),plan.ExpectedSHA256,StringComparison.OrdinalIgnoreCase))throw new IOException("安装包校验失败（SHA-256 不一致）。");
+    if(Desktop.AnotherUpdateInstanceRunning(target))throw new IOException("仍有实例正在使用原程序。");
+    if(!String.Equals(HashFile(target),oldHash,StringComparison.OrdinalIgnoreCase))throw new IOException("原程序已改变。");
+    if(new FileInfo(target).IsReadOnly)throw new IOException("目标程序只读。");
     EnsureDirectory(Path.GetDirectoryName(backup));
-    File.Copy(target,backup,true);
+    File.Copy(target,backup,false);
+    copied=true;
     if(!String.Equals(HashFile(backup),oldHash,StringComparison.OrdinalIgnoreCase))throw new IOException("备份文件校验失败。");
-   }catch(Exception ex){
-    TryDelete(backup);TryDelete(tempNew);
-    WriteResult(plan,false,false,"备份原程序失败，未替换程序文件："+ex.GetBaseException().Message);
-    return 1;
-   }
-   // 4. 准备同目录临时新文件并复核大小与摘要
-   TryDelete(tempNew);
-   try{
-    File.Copy(plan.StagedPath,tempNew,true);
-    if(new FileInfo(tempNew).Length!=plan.ExpectedSize)throw new IOException("临时安装包大小不一致。");
-    if(!String.Equals(HashFile(tempNew),plan.ExpectedSHA256,StringComparison.OrdinalIgnoreCase))throw new IOException("临时安装包摘要不一致。");
-   }catch(Exception ex){
-    TryDelete(tempNew);TryDelete(backup);
-    WriteResult(plan,false,false,"准备新版本文件失败，未替换程序文件："+ex.GetBaseException().Message);
-    return 1;
-   }
-   try{
+    File.Copy(plan.StagedPath,tempNew,false);
+    if(new FileInfo(tempNew).Length!=plan.ExpectedSize||!String.Equals(HashFile(tempNew),plan.ExpectedSHA256,StringComparison.OrdinalIgnoreCase))throw new IOException("临时安装包复验失败。");
     if(File.Exists(plan.ReadyFile))TryDeleteStrict(plan.ReadyFile);
+    File.Replace(tempNew,target,null);
    }catch(Exception ex){
-    TryDelete(tempNew);TryDelete(backup);
-    WriteResult(plan,false,false,"无法清理旧的就绪文件，未替换程序文件："+ex.GetBaseException().Message);
-    return 1;
-   }
-   // 5. 原子替换目标程序（同卷 File.Replace / File.Move）
-   bool targetExisted=File.Exists(target);
-   try{
-    if(targetExisted)File.Replace(tempNew,target,null);
-    else File.Move(tempNew,target);
-   }catch(Exception ex){
-    TryDelete(tempNew);TryDelete(backup);
-    WriteResult(plan,false,false,"无法替换目标程序文件，原程序未被修改："+ex.GetBaseException().Message);
+    TryDelete(tempNew);
+    bool intact=false;
+    try{intact=String.Equals(HashFile(target),oldHash,StringComparison.OrdinalIgnoreCase);}catch{}
+    if(copied&&intact)TryDelete(backup);
+    string message="未完成程序替换。"+ex.GetBaseException().Message;
+    if(copied&&!intact)message+=" 备份保留在 "+backup+"。";
+    WriteResult(plan,false,false,message);
+    if(intact)RestartOriginal(plan,false,message);
     return 1;
    }
    // 6. 启动新版本并等待就绪文件
@@ -854,17 +908,23 @@ namespace FnGit {
        if(String.Equals(content,plan.Token,StringComparison.Ordinal))ready=true;
       }catch(IOException){}catch(UnauthorizedAccessException){}
      }
-     if(ready)break;
      bool exited=false;
-     try{exited=child!=null&&child.HasExited;}catch{exited=false;}
+     try{
+      exited=child.HasExited;
+      if(ready&&!exited){
+       // 防止写入就绪文件后立即崩溃被当作成功。
+       exited=child.WaitForExit(600);
+       if(!exited)break;
+      }
+     }catch{failure="无法确认新版本进程状态。";break;}
      if(exited){
       int code=-1;
       try{code=child.ExitCode;}catch{}
-      failure="新版本启动后立即退出（退出码 "+code+"），已恢复原版本。";
+      failure="新版本启动后立即退出（退出码 "+code+"）。";
       break;
      }
      if(watch.ElapsedMilliseconds>=plan.WaitMS){
-      failure="新版本未能在限定时间内正常启动，已恢复原版本。";
+      failure="新版本未能在限定时间内正常启动。";
       break;
      }
      Thread.Sleep(200);
@@ -883,13 +943,10 @@ namespace FnGit {
    string restoreError=null;
    try{
     if(!File.Exists(backup))throw new IOException("找不到备份文件。");
-    if(File.Exists(target)){
-     try{
-      var attributes=File.GetAttributes(target);
-      if((attributes&FileAttributes.ReadOnly)!=0)File.SetAttributes(target,attributes&~FileAttributes.ReadOnly);
-     }catch{}
-    }
-    File.Copy(backup,target,true);
+    File.Copy(backup,tempNew,false);
+    if(!String.Equals(HashFile(tempNew),oldHash,StringComparison.OrdinalIgnoreCase))throw new IOException("恢复副本校验失败。");
+    if(File.Exists(target))File.Replace(tempNew,target,null);
+    else File.Move(tempNew,target);
     if(!String.Equals(HashFile(target),oldHash,StringComparison.OrdinalIgnoreCase))throw new IOException("恢复后的程序文件校验失败。");
     restored=true;
    }catch(Exception ex){restoreError=ex.GetBaseException().Message;}
@@ -903,19 +960,7 @@ namespace FnGit {
    TryDelete(plan.ReadyFile);
    TryDelete(backup);
    TryDelete(planFile);
-   if(plan.RestartOnRollback!=false){
-    try{
-     var restartInfo=new ProcessStartInfo(target);
-     restartInfo.Arguments=JoinArguments(plan.Args);
-     restartInfo.UseShellExecute=false;
-     restartInfo.WorkingDirectory=Path.GetDirectoryName(target);
-     var restarted=Process.Start(restartInfo);
-     if(restarted==null)throw new Exception("Process.Start 返回空值");
-     try{restarted.Dispose();}catch{}
-    }catch(Exception ex){
-     WriteResult(plan,false,true,rollbackMessage+"（自动重启旧版本失败："+ex.GetBaseException().Message+"，请手动打开程序。）");
-    }
-   }
+   RestartOriginal(plan,true,rollbackMessage);
    return 0;
   }
   static void TryDeleteStrict(string path){

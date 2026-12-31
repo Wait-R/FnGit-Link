@@ -402,7 +402,6 @@ namespace FnGit {
    }
    app.MainWindow=main;
    Wire();Select("Connection");Render(new Reply());
-   SignalUpdateReady();
    Label("Listen").Text="127.0.0.1  ·  "+port;
    var previous=Path.Combine(Program.Home,"device.txt");
    if(File.Exists(previous))Box("Address").Text=File.ReadAllText(previous);
@@ -456,6 +455,10 @@ namespace FnGit {
      device=last[1];
      app.Startup+=async(s,e)=>await Guard(Connect);
     }
+   }
+   if(Program.Unified){
+    main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(async()=>await ConfirmUpdateStartup()));
+    Task.Run(()=>UpdateApplier.CleanOldFiles(Path.Combine(Program.Home,"updates")));
    }
    timer.Start();if(!silent)main.Show();return app.Run();
   }

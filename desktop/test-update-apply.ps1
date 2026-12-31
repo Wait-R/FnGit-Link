@@ -50,7 +50,7 @@ static class Stub {
    if(!String.IsNullOrEmpty(mark)){ try{ File.AppendAllText(mark, "restarted\n", new UTF8Encoding(false)); }catch{} }
    return 0;
   }
-  if(mode == "ok"){
+  if(mode == "ok" || mode == "readyCrash"){
    if(!String.IsNullOrEmpty(token) && !String.IsNullOrEmpty(ready)){
     try{
      string dir = Path.GetDirectoryName(ready);
@@ -59,6 +59,8 @@ static class Stub {
      File.WriteAllText(temp, token, new UTF8Encoding(false));
      if(File.Exists(ready)) File.Delete(ready);
      File.Move(temp, ready);
+     if(mode == "readyCrash") return 8;
+     Thread.Sleep(1300);
     }catch(Exception ex){
      try{ File.AppendAllText(log, "READYERR " + ex.Message + "\n", new UTF8Encoding(false)); }catch{}
      return 7;
@@ -130,6 +132,7 @@ function Write-Plan($Case, [hashtable]$Overrides){
     $plan = [ordered]@{
         Token = $token
         OldPID = 0
+        OldSHA256 = Get-Sha256 $Case.Target
         OldVersion = '0.1.0'
         NewVersion = '0.2.0'
         TargetPath = $Case.Target
@@ -214,13 +217,14 @@ function Wait-ProcessGone([int]$ProcessId, [int]$TimeoutMs = 5000){
     return $false
 }
 function Assert-NoStaleFiles($Case, $Plan){
-    Assert-True (-not (Test-Path -LiteralPath ($Case.Target + '.update-new'))) '遗留 .update-new 临时文件'
+    Assert-True (-not (Test-Path -Path "$($case.Target).update-*")) '遗留 .update-new 临时文件'
     Assert-True (-not (Test-Path -LiteralPath $Plan.Backup)) '遗留备份文件'
     Assert-True (-not (Test-Path -LiteralPath $Plan.Path)) '遗留更新计划'
 }
 
 $oldStub = New-Stub 'old' 'old'
 $okStub = New-Stub 'new-ok' 'ok'
+$earlyStub = New-Stub 'new-early' 'readyCrash'
 $crashStub = New-Stub 'new-crash' 'crash'
 $hangStub = New-Stub 'new-hang' 'hang'
 $updaterDir = Join-Path $tempRoot 'updater'
@@ -250,6 +254,7 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $plan.Ready)) '成功后应清理就绪文件'
     $entries = @(Read-StartLog $case.Log)
     Assert-True ($entries.Count -eq 1) "成功场景应启动一次新版本，实际 $($entries.Count)"
+    Assert-True (Wait-ProcessGone $entries[0].PID 5000) '成功测试子进程尚未退出'
     Assert-ArgsEqual $entries[0].Args $plan.Args '成功场景参数未完整保留'
     Assert-True ($entries[0].Exe -ieq $case.Target) '新版本启动路径不是目标程序'
     Assert-ConfigUnchanged $case $sentinel
@@ -311,7 +316,7 @@ try {
     Assert-True ((Get-Sha256 $case.Target) -ceq $oldBytesHash) '目标被占用时原目标内容被破坏'
     $result = Read-Result $case
     Assert-True ($result.Obj.ok -eq $false) '目标被占用时 result.ok 应为 false'
-    Assert-True (-not (Test-Path -LiteralPath ($case.Target + '.update-new'))) '目标被占用时遗留临时文件'
+    Assert-True (-not (Test-Path -Path "$($case.Target).update-*")) '目标被占用时遗留临时文件'
     Assert-True (-not (Test-Path -LiteralPath $plan.Backup)) '目标被占用时遗留备份'
     Assert-True (-not (Test-Path -LiteralPath $case.OldMark)) '目标被占用时不应重启旧版本'
     Assert-ConfigUnchanged $case $sentinel
@@ -331,9 +336,9 @@ try {
     Assert-True ((Get-Sha256 $case.Target) -ceq $oldBytesHash) '目标只读时原目标内容被破坏'
     $result = Read-Result $case
     Assert-True ($result.Obj.ok -eq $false) '目标只读时 result.ok 应为 false'
-    Assert-True (-not (Test-Path -LiteralPath ($case.Target + '.update-new'))) '目标只读时遗留临时文件'
+    Assert-True (-not (Test-Path -Path "$($case.Target).update-*")) '目标只读时遗留临时文件'
     Assert-True (-not (Test-Path -LiteralPath $plan.Backup)) '目标只读时遗留备份'
-    Assert-True (-not (Test-Path -LiteralPath $case.OldMark)) '目标只读时不应重启旧版本'
+    Assert-True (Wait-File $case.OldMark 5000) '目标只读时应重启已核对的旧版本'
     Assert-ConfigUnchanged $case $sentinel
     $results.Add('4b) 目标只读拒绝替换：通过')
 
@@ -348,7 +353,7 @@ try {
     $result = Read-Result $case
     Assert-True ($result.Obj.ok -eq $false) 'SHA 不符时 result.ok 应为 false'
     Assert-True (-not (Test-Path -LiteralPath $plan.Backup)) 'SHA 不符时不应生成备份'
-    Assert-True (-not (Test-Path -LiteralPath $case.OldMark)) 'SHA 不符时不应重启旧版本'
+    Assert-True (Wait-File $case.OldMark 5000) 'SHA 不符时应重启已核对的旧版本'
     Assert-ConfigUnchanged $case $sentinel
     $results.Add('5a) SHA 不符拒绝替换：通过')
 
@@ -364,7 +369,7 @@ try {
     $result = Read-Result $case
     Assert-True ($result.Obj.ok -eq $false) '缺失 staged 时 result.ok 应为 false'
     Assert-True (-not (Test-Path -LiteralPath $plan.Backup)) '缺失 staged 时不应生成备份'
-    Assert-True (-not (Test-Path -LiteralPath $case.OldMark)) '缺失 staged 时不应重启旧版本'
+    Assert-True (Wait-File $case.OldMark 5000) '缺失 staged 时应重启已核对的旧版本'
     Assert-ConfigUnchanged $case $sentinel
     $results.Add('5b) 缺失 staged 拒绝替换：通过')
 
@@ -380,7 +385,26 @@ try {
     $result = Read-Result $case
     Assert-True ($result.Obj.ok -eq $false) '大小不符时 result.ok 应为 false'
     Assert-ConfigUnchanged $case $sentinel
+    Assert-True (Wait-File $case.OldMark 5000) '大小不符时应重启已核对的旧版本'
     $results.Add('5c) 大小不符拒绝替换：通过')
+
+    $case = New-Case 'case6-early' $earlyStub
+    $env:STUB_LOG = $case.Log; $env:STUB_OLD_MARK = $case.OldMark
+    $plan = Write-Plan $case $null
+    $code = Invoke-Updater $plan.Path 30000
+    Assert-True ($code -eq 0 -and (Wait-File $case.OldMark 5000)) '写就绪后立即退出应回退'
+    Assert-True ((Read-Result $case).Obj.rolledBack -eq $true) '早退被误报为成功'
+    Assert-FileHash $case.Target $oldStub '早退后目标文件未恢复'
+    Assert-NoStaleFiles $case $plan
+    $results.Add('6) 刚写入就绪即退出时回退并重启原程序：通过')
+
+    $case = New-Case 'case7-changed' $okStub
+    $env:STUB_LOG = $case.Log; $env:STUB_OLD_MARK = $case.OldMark
+    $plan = Write-Plan $case @{ OldSHA256 = ('0' * 64) }
+    $code = Invoke-Updater $plan.Path 30000
+    Assert-True ($code -ne 0 -and !(Test-Path -LiteralPath $case.Log)) '旧版本摘要变化后不得替换或启动'
+    Assert-FileHash $case.Target $oldStub '旧版错误时修改了原目标'
+    $results.Add('7) 原程序身份变化时中止：通过')
 
     Write-Host ''
     Write-Host ("Windows 客户端替换/回退测试通过（updater：$Updater）：")
@@ -389,6 +413,9 @@ try {
     Remove-Item Env:STUB_LOG -ErrorAction SilentlyContinue
     Remove-Item Env:STUB_OLD_MARK -ErrorAction SilentlyContinue
     if (-not $KeepTemp) {
+        $resolvedTemp = (Resolve-Path -LiteralPath $tempRoot).Path
+        $expectedParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+        if ((Split-Path -Parent $resolvedTemp) -ne $expectedParent -or (Split-Path -Leaf $resolvedTemp) -notmatch '^fngateway-update-test-[0-9a-f]{32}$' -or (Get-Item -LiteralPath $resolvedTemp).LinkType) { throw '临时目录路径异常，停止清理' }
         for ($try = 0; $try -lt 5; $try++) {
             try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue; break }
             catch { Start-Sleep -Milliseconds 200 }

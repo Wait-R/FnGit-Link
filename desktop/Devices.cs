@@ -523,7 +523,46 @@ namespace FnGit {
    main.Hide();
   }
   // 仅本机自检：使用合成更新状态核对横幅、设置和状态文本，不访问网络。
+  static void TestUpdateFiles(){
+   string root=Path.Combine(Program.Home,"update-test");
+   string updater=Path.Combine(root,"updater"),rollback=Path.Combine(root,"rollback"),plans=Path.Combine(root,"plans");
+   Directory.CreateDirectory(updater);
+   Directory.CreateDirectory(rollback);
+   Directory.CreateDirectory(plans);
+   string token=Guid.NewGuid().ToString("N");
+   string old=Path.Combine(updater,"updater-"+token+".exe");
+   string plan=Path.Combine(plans,"apply-"+token+".json");
+   string keep=Path.Combine(updater,"updater-user.exe");
+   string backup=Path.Combine(rollback,"FnGateway-0.3.1-"+token+".exe");
+   string fresh=Path.Combine(updater,"updater-"+Guid.NewGuid().ToString("N")+".exe");
+   foreach(string f in new[]{old,plan,keep,backup}){
+    File.WriteAllText(f,"test");
+    File.SetLastWriteTimeUtc(f,DateTime.UtcNow.AddDays(-8));
+   }
+   File.WriteAllText(fresh,"test");
+   UpdateApplier.CleanOldFiles(root);
+   if(File.Exists(old)||!File.Exists(backup)||!File.Exists(plan)||!File.Exists(fresh)||!File.Exists(keep))throw new Exception("旧更新文件清理范围错误");
+   if(UpdateApplier.Preflight(fresh,rollback,32)!=UpdateApplier.HashFile(fresh))throw new Exception("更新预检摘要错误");
+   File.SetAttributes(fresh,FileAttributes.ReadOnly);
+   bool refused=false;
+   try{UpdateApplier.Preflight(fresh,rollback,32);}catch(IOException){refused=true;}
+   finally{File.SetAttributes(fresh,FileAttributes.Normal);}
+   if(!refused)throw new Exception("更新预检未拒绝只读目标");
+  }
   async Task TestUpdates(){
+   TestUpdateFiles();
+   string token=Guid.NewGuid().ToString("N"),ready=Path.Combine(Program.Home,"update-test","ready.json");
+   string outcome=Path.Combine(Program.Home,"updates","result.json");
+   Environment.SetEnvironmentVariable("FNGATEWAY_UPDATE_TOKEN",token);
+   Environment.SetEnvironmentVariable("FNGATEWAY_UPDATE_READY",ready);
+   var confirmation=ConfirmUpdateStartup();
+   for(int i=0;i<40&&!File.Exists(ready);i++)await Task.Delay(50);
+   if(!File.Exists(ready)||File.ReadAllText(ready)!=token)throw new Exception("引擎启动确认失败");
+   File.WriteAllText(outcome,json.Serialize(new{version=Program.GatewayVersion,ok=true}));
+   await confirmation;
+   if(state.Update==null||state.Update.InstallResult==null||!state.Update.InstallResult.ok)throw new Exception("启动后未刷新更新结果");
+   File.Delete(outcome);
+   await Api(new{action="update-status"});
    foreach(string name in new[]{"UpdateBanner","UpdateText","UpdateDetail","UpdateNow","UpdateCard","UpdateStatusText","UpdateCheck","UpdAutoCheck","UpdAutoDownload","UpdAutoInstall","UpdStableOnly","UpdDelayOnActive"}){
     if(Find<FrameworkElement>(name)==null)throw new Exception("缺少更新控件 "+name);
    }
