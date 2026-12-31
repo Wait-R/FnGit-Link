@@ -32,6 +32,7 @@ type Forward struct {
 	savedForward
 	URL              string
 	WebURL           string `json:",omitempty"`
+	ExtensionID      string `json:",omitempty"`
 	Local, Online    bool
 	Requests, Active int64
 	Watching         bool
@@ -65,6 +66,8 @@ type forwarding struct {
 	prefs                 devicePrefs
 	checks                map[string]*observation
 	prefsError            bool
+	extensions            map[string]extensionGrant
+	extensionError        bool
 }
 
 func (c *Client) SetStorage(path string) {
@@ -173,6 +176,9 @@ func (c *Client) saveConfig(rows []savedForward) error {
 }
 
 func (c *Client) clearForwardsLocked() {
+	for _, g := range c.fwd.extensions {
+		g.cancel()
+	}
 	for _, b := range c.fwd.bindings {
 		b.stop()
 	}
@@ -263,6 +269,7 @@ func (c *Client) applyDirectory(ctx context.Context, s *link.Socket, info link.D
 		}
 		if c.desktop {
 			c.loadDevice()
+			c.loadExtensions()
 			if c.fwd.prefs.Alias != "" && len(info.Devices) > 0 {
 				var err error
 				info, err = c.directory(ctx, s)
@@ -469,6 +476,10 @@ func (c *Client) forwardStatus(st *Status) {
 	st.Warning = c.fwd.warning
 	if c.unified {
 		st.Profile, st.IdentityChanged = c.pinnedProfile, c.identityChanged
+		st.ExtensionCount, st.ExtensionError = len(c.fwd.extensions), c.fwd.extensionError
+		if st.ExtensionError {
+			st.Warning += " 本机扩展授权配置不可用，已禁用扩展访问。"
+		}
 	}
 	st.Rules = st.Online && c.fwd.rules
 	details := make(map[string]link.Listing)
@@ -536,6 +547,7 @@ func (c *Client) forwardStatus(st *Status) {
 		}
 		if c.unified {
 			row.WebURL = "http://" + c.siteHost(row.ID) + "/"
+			row.ExtensionID = c.fwd.extensions[row.ID].id
 		}
 		row.Watching = !c.unified && !c.fwd.prefsError && c.fwd.prefs.Watch[row.ID]
 		if result := c.fwd.checks[row.ID]; row.Online && row.Watching && result != nil {

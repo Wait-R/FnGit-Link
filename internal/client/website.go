@@ -36,6 +36,10 @@ func (c *Client) website(w http.ResponseWriter, r *http.Request) {
 	}
 	h := r.Header
 	origin := h.Get("Origin")
+	if strings.HasPrefix(origin, extensionScheme) {
+		c.extensionRequest(w, r, id)
+		return
+	}
 	if len(h.Values("Origin")) > 1 || (origin != "" && origin != "http://"+r.Host) ||
 		h.Get("Sec-Fetch-Dest") == "serviceworker" || h.Get("Service-Worker") != "" {
 		http.Error(w, "请从此服务自己的地址访问", 403)

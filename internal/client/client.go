@@ -53,6 +53,8 @@ type Status struct {
 
 	Profile         string `json:",omitempty"`
 	IdentityChanged bool   `json:",omitempty"`
+	ExtensionCount  int    `json:",omitempty"`
+	ExtensionError  bool   `json:",omitempty"`
 }
 type Client struct {
 	unified      bool
@@ -235,7 +237,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.unified {
 			switch in.Action {
-			case "validate", "connect", "disconnect", "retire-pairing", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare", "update-handoff", "update-resume":
+			case "validate", "connect", "disconnect", "retire-pairing", "status", "forward-add", "forward-toggle", "forward-delete", "forward-list", "share", "revoke", "settings", "suggest-port", "map-port", "device-name", "extension", "extensions-clear", "bandwidth", "diagnose", "update-status", "update-check", "update-download", "update-settings", "update-prepare", "update-handoff", "update-resume":
 			default:
 				http.Error(w, "不支持的网关操作", 400)
 				return
@@ -363,6 +365,8 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			suggested, err = c.suggestPort(in.ID, in.Generation)
 		case "map-port":
 			err = c.mapPort(r.Context(), in.ID, in.Port, in.Generation, in.ReplaceID)
+		case "extension", "extensions-clear":
+			err = c.setExtension(in.ID, in.Target, in.Generation, in.Action == "extensions-clear")
 		case "device-name", "forward-watch", "watch-clear":
 			err = c.setDevice(r.Context(), in.Action, in.Name, in.ID, in.Enabled, in.Generation)
 		case "forward-add", "forward-toggle", "forward-delete", "forward-list":
